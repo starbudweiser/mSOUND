@@ -14,13 +14,16 @@ enum Theme {
     }
     static let bg = dyn(0x131316, 0xECE3D0)
     static let card = dyn(0x232327, 0xF7F1E3)
+    /// Barre de titre et barre d'outils : surface claire du sable ; les groupes d'outils y prennent le fond.
+    static let chrome = dyn(0x131316, 0xF7F1E3)
+    static let group = dyn(0x232327, 0xECE3D0)
     static let ctl = dyn(0x2C2C31, 0xE1D6BD)
     static let text = dyn(0xF5F5F7, 0x2B2619)
-    static let text2 = dyn(0x98989F, 0x7D725A)
-    static let accent = dyn(0x0A84FF, 0xB9731A)
-    static let ok = dyn(0x30D158, 0x3F8F5A)
-    static let warn = dyn(0xFF9F0A, 0xB7791F)
-    static let danger = dyn(0xFF453A, 0xC0392B)
+    static let text2 = dyn(0x98989F, 0x5C533D)
+    static let accent = dyn(0x0A84FF, 0x0369A1)
+    static let ok = dyn(0x30D158, 0x276038)
+    static let warn = dyn(0xFF9F0A, 0x764B06)
+    static let danger = dyn(0xFF453A, 0x9E2C1B)
     static let brand = Color(red: 0x14 / 255, green: 0xB8 / 255, blue: 0xA6 / 255)
     static let radius: CGFloat = 4
 }

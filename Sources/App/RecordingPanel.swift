@@ -10,10 +10,11 @@ struct MeterBar: View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: 3).fill(Theme.ctl)
-                LinearGradient(stops: [.init(color: Theme.ok, location: 0), .init(color: Theme.ok, location: 0.69),
-                                       .init(color: Theme.warn, location: 0.70), .init(color: Theme.warn, location: 0.89),
-                                       .init(color: Theme.danger, location: 0.90), .init(color: Theme.danger, location: 1)],
-                               startPoint: .leading, endPoint: .trailing)
+                ZStack(alignment: .leading) {
+                    Theme.ok
+                    Theme.warn.padding(.leading, g.size.width * 0.70)
+                    Theme.danger.padding(.leading, g.size.width * 0.90)
+                }
                     .frame(width: g.size.width).mask(alignment: .leading) { Rectangle().frame(width: x(level, g.size.width)) }
                     .clipShape(RoundedRectangle(cornerRadius: 3))
                 Rectangle().fill(Theme.text).frame(width: 2).offset(x: max(0, x(peak, g.size.width) - 2))

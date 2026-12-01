@@ -34,7 +34,7 @@ struct ToolIcon: View {
 struct ToolGroup<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
-        HStack(spacing: 0) { content }.padding(2).background(Theme.card).clipShape(RoundedRectangle(cornerRadius: Theme.radius))
+        HStack(spacing: 0) { content }.padding(2).background(Theme.group).clipShape(RoundedRectangle(cornerRadius: Theme.radius))
     }
 }
 
@@ -141,6 +141,7 @@ struct EditorView: View {
     @State private var fxOpen = false
     @ObservedObject private var rec = Recorder.shared
     @AppStorage("inspectorVisible") private var inspectorVisible = false
+    @Environment(\.colorScheme) private var scheme
 
     private var infoLine: String {
         let ch = doc.info.channels == 1 ? Loc.t("chMono") : doc.info.channels == 2 ? Loc.t("chStereo") : Loc.t("chMany", doc.info.channels)
@@ -150,10 +151,12 @@ struct EditorView: View {
     var body: some View {
         let _ = doc.revision
         VStack(spacing: 0) {
-            titleBar
-                .appAlert($rec.error)
-            if session.docs.count > 1 { TimelineTabs(session: session) }
-            toolRow
+            VStack(spacing: 0) {
+                titleBar
+                    .appAlert($rec.error)
+                if session.docs.count > 1 { TimelineTabs(session: session) }
+                toolRow
+            }.background(Theme.chrome)
             HStack(alignment: .top, spacing: 16) {
                 VStack(spacing: 12) {
                     if rec.isRecording {
@@ -165,7 +168,7 @@ struct EditorView: View {
                     BottomTransport(transport: doc.transport, doc: doc)
                 }.frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
                 if inspectorVisible { inspector.frame(width: 260) }
-            }.padding(.horizontal, 28).padding(.top, 4).padding(.bottom, 24).frame(maxHeight: .infinity)
+            }.padding(.horizontal, 28).padding(.top, scheme == .light ? 14 : 4).padding(.bottom, 24).frame(maxHeight: .infinity)
         }
         .frame(minWidth: 1120, minHeight: 560)
         .background(Theme.bg)
