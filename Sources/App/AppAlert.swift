@@ -3,7 +3,7 @@ import SwiftUI
 import MSoundShared
 
 // Alertes de l'appli : centrées sur la fenêtre de l'appli, icône et textes centrés (règles Socle « Fenêtres secondaires centrées » et
-// « Textes centrés dans les alertes ») ; reprend `runCenteredOnAppWindow` de _tools/shared/UpdaterView.swift.
+// « Textes centrés dans les alertes ») ; reprend `runCenteredOnAppWindow` de DEV/_TOOLS/shared/UpdaterView.swift.
 
 extension NSWindow {
     /// Centre la fenêtre sur la fenêtre de l'appli (principale, sinon une autre visible) ; sans fenêtre d'appli, sur l'écran du pointeur.

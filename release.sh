@@ -3,7 +3,7 @@
 # Usage : ./release.sh [--notes "texte"] [--replace]   — version lue dans VERSION.
 set -euo pipefail
 cd "$(dirname "$0")"
-TOOLS="/Volumes/SKYRIM/TOOLS/MAC/_tools"
+TOOLS="/Volumes/OWC 6To/TAF/DEV/_TOOLS"
 OWNER="starbudweiser"; REPO="mSOUND"
 NOTES=""; REPLACE=0
 while [ $# -gt 0 ]; do case "$1" in --notes) NOTES="${2:-}"; shift ;; --replace) REPLACE=1 ;; *) echo "option inconnue : $1" >&2; exit 1 ;; esac; shift; done

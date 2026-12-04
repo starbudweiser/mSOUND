@@ -3,7 +3,7 @@
 # la signe (certificat stable, extension sandboxée) et installe la version normale dans Applications Personnelles.
 set -euo pipefail
 cd "$(dirname "$0")"
-TOOLS="/Volumes/SKYRIM/TOOLS/MAC/_tools"
+TOOLS="/Volumes/OWC 6To/TAF/DEV/_TOOLS"
 if [ -n "${DEV:-}" ]; then NAME="mSOUND dev"; ID="fr.stephan.msound.dev"; SCHEME="msound-dev"; DEST="$PWD"
 else NAME="mSOUND"; ID="fr.stephan.msound"; SCHEME="msound"; DEST="$HOME/Applications/Applications Personnelles"; fi
 VERSION="$(cat VERSION 2>/dev/null || echo 0.1.0)"
