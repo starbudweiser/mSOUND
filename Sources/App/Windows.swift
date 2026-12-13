@@ -1,17 +1,22 @@
 import AppKit
 import SwiftUI
+import Observation
 import MSoundEngine
 import MSoundShared
 
-/// Thème de l'appli : automatique (système), sombre ou sable (clair).
-enum AppTheme {
-    static var current: String { UserDefaults.standard.string(forKey: "theme") ?? "system" }
+@Observable final class AppTheme {
+    static let shared = AppTheme()
+    private(set) var current = UserDefaults.standard.string(forKey: "theme") ?? "system"
+    static var isNativeLight: Bool { shared.current == "nativeLight" }
+
     @MainActor static func apply() {
-        switch current {
+        shared.current = UserDefaults.standard.string(forKey: "theme") ?? "system"
+        switch shared.current {
         case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
-        case "sand": NSApp.appearance = NSAppearance(named: .aqua)
+        case "sand", "nativeLight": NSApp.appearance = NSAppearance(named: .aqua)
         default: NSApp.appearance = nil
         }
+        (NSApp.delegate as? AppDelegate)?.refreshTheme()
     }
 }
 
@@ -29,6 +34,7 @@ enum AppTheme {
 
     var isVisible: Bool { window?.isVisible ?? false }
     func close() { window?.close() }
+    func refreshTitle() { window?.title = title() }
 
     func show() {
         if window == nil {
@@ -52,47 +58,88 @@ enum AppTheme {
             if h > 80 { w.setContentSize(NSSize(width: width, height: h)) }
         }
         if !w.isVisible { w.appCenter() }
-        onVisibilityChange?()
+        NSApp.setActivationPolicy(.regular)
         w.makeKeyAndOrderFront(nil)
+        onVisibilityChange?()
         NSApp.activate(ignoringOtherApps: true)
     }
     func windowWillClose(_ notification: Notification) { DispatchQueue.main.async { self.onVisibilityChange?() } }
 }
 
-func brandName(_ size: CGFloat) -> some View {
-    (Text("m").foregroundColor(Theme.brand) + Text("SOUND").foregroundColor(Theme.text)).font(.system(size: size, weight: .bold))
+/// The nine bars use the proportions of the existing mSOUND icon, without its app-icon tile.
+struct BrandLockup: View {
+    let size: CGFloat
+    private let heights: [CGFloat] = [120, 230, 360, 260, 440, 300, 200, 330, 150]
+
+    var body: some View {
+        HStack(spacing: size * 0.42) {
+            HStack(spacing: size * 0.088) {
+                ForEach(heights.indices, id: \.self) { index in
+                    Capsule()
+                        .fill(Theme.brand)
+                        .frame(width: size * 0.106, height: size * heights[index] / 440)
+                }
+            }.accessibilityHidden(true)
+            Text("mSOUND").font(.system(size: size, weight: .bold)).foregroundStyle(Theme.text)
+        }
+        .fixedSize()
+    }
 }
 
 // MARK: - À propos
 
 struct AboutView: View {
-    private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?" }
-    private var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?" }
-    var body: some View {
-        VStack(spacing: 0) {
-            // Barre de titre Socle : 30 px, filet dessous
-            ZStack(alignment: .bottom) { Theme.card; Rectangle().fill(Theme.ctl).frame(height: 1) }.frame(height: 30)
-            VStack(spacing: 12) {
-                Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 84, height: 84)
-                VStack(spacing: 6) {
-                    brandName(17)
-                    Text(Loc.t("aboutVersion", version, build)).font(.system(size: 12)).foregroundColor(Theme.text2)
-                }.padding(.bottom, 6)
-                Group {
-                    Text(Loc.t("aboutTagline")).foregroundColor(Theme.text)
-                    Text(Loc.t("aboutCollection")).foregroundColor(Theme.text2)
-                    Text(Loc.t("aboutAuthors")).fontWeight(.bold).foregroundColor(Theme.text)
-                    Text(Loc.t("aboutLicense")).foregroundColor(Theme.text)
-                    Text(Loc.t("aboutDisclaimer")).foregroundColor(Theme.text2)
-                    Text(Loc.t("aboutCredit")).foregroundColor(Theme.text2)
-                }.font(.system(size: 12)).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(width: 300)
-                Button { NSWorkspace.shared.open(URL(string: "https://github.com/sponsors/starbudweiser")!) } label: {
-                    Text("♥ " + Loc.t("support")).font(.system(size: 12, weight: .medium)).underline().foregroundColor(Theme.text)
-                }.buttonStyle(.plain)
-            }.padding(28).frame(maxWidth: .infinity)
-        }
-        .frame(width: 356).background(Theme.bg).fixedSize(horizontal: false, vertical: true)
+    @State private var showingLicense = false
+    private var version: String { Updater.shared.currentVersion }
+    private var build: String? { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String }
+    private var distinctBuild: String? { build.flatMap { $0 == version ? nil : $0 } }
+    private var licenseText: String {
+        ["LICENSE", "Tabler-LICENSE"].compactMap { name in
+            Bundle.main.url(forResource: name, withExtension: "txt")
+                .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        }.joined(separator: "\n\n")
     }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 72, height: 72).accessibilityHidden(true)
+            Text("mSOUND").font(.system(size: 19, weight: .bold))
+            HStack {
+                Text(distinctBuild.map { Loc.t("aboutVersion", version, $0) } ?? Loc.t("updVersion", version))
+                    .foregroundStyle(.secondary)
+                Button(Loc.t("copyVersion")) {
+                    let value = "mSOUND \(version)" + (distinctBuild.map { " (\($0))" } ?? "")
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(value, forType: .string)
+                }.controlSize(.small)
+            }
+            Text(Loc.t("aboutTagline")).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 14) {
+                Link(Loc.t("sourceCode"), destination: URL(string: "https://github.com/starbudweiser/mSOUND")!)
+                Link(Loc.t("reportIssue"), destination: URL(string: "https://github.com/starbudweiser/mSOUND/issues")!)
+            }
+            Divider()
+            Text(Loc.t("aboutCollection"))
+            Link("Starbudweiser", destination: URL(string: "https://github.com/starbudweiser")!)
+            Text(Loc.t("aboutLicense")).foregroundStyle(.secondary)
+            Button(Loc.t("licenses")) { showingLicense.toggle() }
+                .popover(isPresented: $showingLicense) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text(Loc.t("aboutAuthors")).fontWeight(.semibold)
+                            Text(Loc.t("aboutCredit"))
+                            Text(Loc.t("aboutDisclaimer"))
+                            Text(licenseText).textSelection(.enabled)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
+                    }.frame(width: 410, height: 380)
+                }
+            Link(Loc.t("support"), destination: URL(string: "https://github.com/sponsors/starbudweiser")!)
+        }
+        .font(.system(size: 12)).multilineTextAlignment(.center)
+        .padding(24).padding(.top, 18).frame(width: 356)
+        .foregroundColor(Theme.text).background(Theme.bg).fixedSize(horizontal: false, vertical: true)
+    }
+
 }
 
 // MARK: - Réglages
@@ -102,6 +149,7 @@ struct SettingsView: View {
     @AppStorage("bitrate") private var bitrate = 256
     @State private var formats = Prefs.menuFormats(domain: Bundle.main.bundleIdentifier ?? "fr.stephan.msound")
     @ObservedObject private var updater = Updater.shared
+    private let language = InterfaceLanguageSettings.shared
     @AppStorage("autoUpdate") private var auto = true
 
     private func toggle(_ f: String) {
@@ -118,49 +166,56 @@ struct SettingsView: View {
         case .upToDate: return Loc.t("updUpToDate", updater.currentVersion)
         case .available(let v): return Loc.t("updAvailable", v)
         case .downloading: return Loc.t("updDownloading")
-        case .failed(let e): return Loc.t("updFailed", e)
+        case .failed(let e): return Loc.t("updFailed", e.text)
         }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            brandName(15)
-            // Grille adaptative en deux colonnes de même largeur, chaque bloc garde sa hauteur (règle Socle « Modules en grille adaptative »)
+            FormHeading(title: Loc.t("settingsTitle"), symbol: "gearshape")
             HStack(alignment: .top, spacing: 16) {
                 VStack(spacing: 16) {
+                    FormSection(Loc.t("tabGeneral")) { themeRow; languageRow }
+                    FormSection(Loc.t("setQuality")) { qualityRow }
                     finder
-                    Card(title: Loc.t("setTheme")) { themeRow }
-                    Card(title: Loc.t("setQuality")) { qualityRow }
-                }.frame(width: 460)
+                }
+                .frame(maxWidth: .infinity)
                 VStack(spacing: 16) {
-                    Card(title: Loc.t("setShortcuts")) { ShortcutSettings() }
-                    Card(title: Loc.t("recFolder")) { RecordFolderSetting() }
-                    updates
-                }.frame(width: 460)
+                    FormSection(Loc.t("setShortcuts")) { ShortcutSettings() }
+                    FormSection(Loc.t("recFolder")) { RecordFolderSetting() }
+                    if !Updater.isLocalPreview { updates }
+                }
+                .frame(maxWidth: .infinity)
             }
         }
-        .padding(.horizontal, 28).padding(.top, 40).padding(.bottom, 28).frame(width: 992)
+        .padding(.horizontal, 24).padding(.top, 38).padding(.bottom, 24).frame(width: 780)
         .background(Theme.bg).fixedSize(horizontal: false, vertical: true)
     }
 
     private var themeRow: some View {
-        HStack(spacing: 4) {
-            ForEach([("system", "themeSystem"), ("dark", "themeDark"), ("sand", "themeSand")], id: \.0) { t in
-                Button(Loc.t(t.1)) { theme = t.0; AppTheme.apply() }.buttonStyle(ChipStyle(on: theme == t.0)).lineLimit(1).fixedSize()
-            }
-            Spacer(minLength: 0)
-        }.frame(maxWidth: .infinity)
+        Picker(Loc.t("setTheme"), selection: $theme) {
+            ForEach([("system", "themeSystem"), ("dark", "themeDark"), ("sand", "themeSand"),
+                     ("nativeLight", "themeNativeLight")], id: \.0) { Text(Loc.t($0.1)).tag($0.0) }
+        }.pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
+            .onChange(of: theme) { _, _ in AppTheme.apply() }
+    }
+
+    private var languageRow: some View {
+        Picker(Loc.t("language"), selection: Binding(get: { language.choice }, set: { choice in
+            (NSApp.delegate as? AppDelegate)?.selectLanguage(choice)
+        })) {
+            ForEach(InterfaceLanguage.allCases, id: \.self) { Text($0.menuTitle).tag($0) }
+        }.pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var qualityRow: some View {
-        HStack(spacing: 4) {
-            ForEach([128, 192, 256, 320], id: \.self) { k in Button("\(k) kb/s") { bitrate = k }.buttonStyle(ChipStyle(on: bitrate == k)).lineLimit(1).fixedSize() }
-            Spacer(minLength: 0)
-        }.frame(maxWidth: .infinity)
+        Picker(Loc.t("quality"), selection: $bitrate) {
+            ForEach([128, 192, 256, 320], id: \.self) { Text("\($0) kb/s").tag($0) }
+        }.pickerStyle(.menu).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var finder: some View {
-        Card(title: Loc.t("setFinder")) {
+        FormSection(Loc.t("setFinder")) {
             LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], spacing: 10) {
                 ForEach(Prefs.defaultMenuFormats, id: \.self) { f in
                     Toggle(f == "edit" ? Loc.t("editWith") : Prefs.displayName(f), isOn: Binding(get: { formats.contains(f) }, set: { _ in toggle(f) }))
@@ -173,7 +228,7 @@ struct SettingsView: View {
     }
 
     private var updates: some View {
-        Card(title: Loc.t("updTitle")) {
+        FormSection(Loc.t("updTitle")) {
             Toggle(Loc.t("updAuto"), isOn: $auto).toggleStyle(.checkbox).font(.system(size: 12.5)).foregroundColor(Theme.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 8) {
@@ -202,7 +257,7 @@ struct RecordFolderSetting: View {
                 let p = NSOpenPanel(); p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
                 p.directoryURL = Recorder.folder
                 if p.runModal() == .OK, let u = p.url { folder = u.path }
-            }.buttonStyle(FlatButton())
+            }.buttonStyle(.bordered)
         }
     }
 }

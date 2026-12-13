@@ -27,7 +27,7 @@ import MSoundShared
         let host = NSHostingView(rootView: EditorRoot(session: session))
         host.sizingOptions = []
         window.contentView = host
-        window.contentMinSize = NSSize(width: 1120, height: 560)
+        window.contentMinSize = NSSize(width: 960, height: 545)
         window.delegate = self
         window.center()
         session.onEmpty = { [weak self] in self?.window.close() }
@@ -45,7 +45,7 @@ import MSoundShared
                                          record: { MainActor.assumeIsolated { self.recordAction() } },
                                          settings: { MainActor.assumeIsolated { self.settingsWin.show() } }))
     }
-    private lazy var settingsWin = SecondaryWindow(width: 992, title: { Loc.t("settingsTitle") }) { NSHostingView(rootView: SettingsView()) }
+    private lazy var settingsWin = SecondaryWindow(width: 780, title: { Loc.t("settingsTitle") }) { NSHostingView(rootView: SettingsView()) }
 
     /// Dock et menu seulement quand une fenêtre (éditeur, réglages, à propos) est ouverte ; sinon agent discret.
     func updatePolicy() {
@@ -58,11 +58,15 @@ import MSoundShared
         NSApp.setActivationPolicy(.accessory)
         AppTheme.apply()
         MainMenu.install(target: self)
+        NotificationCenter.default.addObserver(self, selector: #selector(systemLocaleChanged),
+                                               name: NSLocale.currentLocaleDidChangeNotification, object: nil)
         if let f = DemoMode.file { openEditors([f]); return }
         for w in [aboutWin, settingsWin, homeWin] { w.onVisibilityChange = { [weak self] in self?.updatePolicy() } }
         // Mise à jour automatique : une recherche par jour, installation dès que rien n'est en cours.
-        Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in MainActor.assumeIsolated { Updater.shared.tick() } }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { Updater.shared.tick() }
+        if !Updater.isLocalPreview {
+            Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in MainActor.assumeIsolated { Updater.shared.tick() } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15) { Updater.shared.tick() }
+        }
         // Lancée à la main (Dock, Finder) sans fichier ni demande du Finder : la fenêtre d'accueil s'ouvre du premier coup.
         // (Ne pas exiger que l'appli soit déjà active : macOS l'active après coup, d'où le second lancement qu'il fallait.)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
@@ -94,7 +98,7 @@ import MSoundShared
             if url.host == "settings" { settingsWin.show(); continue }
             if url.host == "about" { aboutWin.show(); continue }
             if url.host == "fx", let r = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "recipe" })?.value,
-               let recipe = Recipe(rawValue: r) { current?.process(recipe.steps, title: r); continue }
+               let recipe = Recipe(rawValue: r) { current?.process(recipe.steps, titleKey: recipe.titleKey); continue }
             let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             let files = items.filter { $0.name == "file" }.compactMap { $0.value }.map { URL(fileURLWithPath: $0) }
             guard !files.isEmpty else { continue }
@@ -140,9 +144,24 @@ import MSoundShared
         (editors.first { $0.window === NSApp.keyWindow } ?? editors.last)?.session.active
     }
 
+    func editorWindow(for document: EditorDocument) -> NSWindow? {
+        editors.first { controller in controller.session.docs.contains { $0 === document } }?.window
+    }
+
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        guard let d = current else { return item.action == #selector(openAction) || item.action == #selector(aboutAction) }
         switch item.action {
+        case #selector(openAction), #selector(aboutAction), #selector(settingsAction),
+             #selector(quitAction), #selector(recordAction), #selector(languageAction):
+            return true
+        case #selector(updatesAction):
+            return !Updater.isLocalPreview
+        case #selector(closeAction):
+            return NSApp.keyWindow != nil
+        default: break
+        }
+        guard let d = current else { return false }
+        switch item.action {
+        case #selector(exportAction): return d.total > 0 && !d.isChoosingExport
         case #selector(undoAction): return d.canUndo
         case #selector(redoAction): return d.canRedo
         case #selector(cutAction), #selector(copyAction), #selector(deleteAction), #selector(keepAction): return d.selection != nil
@@ -165,7 +184,7 @@ import MSoundShared
     @objc func pasteAction() { current?.paste() }
     @objc func deleteAction() { current?.deleteSel() }
     @objc func keepAction() { current?.keepSel() }
-    @objc func normalizeAction() { current?.normalize() }
+    @objc func normalizeAction() { current?.requestEffect(.normalize) }
     @objc func fadeInAction() { current?.fadeIn() }
     @objc func fadeOutAction() { current?.fadeOut() }
     @objc func gainUpAction() { current?.gain(db: 3) }
@@ -196,6 +215,37 @@ import MSoundShared
     @objc func aboutAction() { aboutWin.show() }
     @objc func settingsAction() { settingsWin.show() }
     @objc func quitAction() { NSApp.terminate(nil) }
+    @objc func updatesAction() {
+        settingsWin.show()
+        Task { await Updater.shared.check() }
+    }
+
+    @objc func languageAction(_ item: NSMenuItem) {
+        guard let value = item.representedObject as? String,
+              let choice = InterfaceLanguage(rawValue: value) else { return }
+        selectLanguage(choice)
+    }
+
+    func selectLanguage(_ choice: InterfaceLanguage) {
+        InterfaceLanguageSettings.shared.select(choice)
+        refreshLanguage()
+    }
+
+    @objc private func systemLocaleChanged() {
+        InterfaceLanguageSettings.shared.refreshSystemLanguage()
+        refreshLanguage()
+    }
+
+    private func refreshLanguage() {
+        MainMenu.install(target: self)
+        [aboutWin, settingsWin].forEach { $0.refreshTitle() }
+        ProgressPanelController.shared.refreshLanguage()
+        editors.forEach { $0.session.active.redraw.send() }
+    }
+
+    func refreshTheme() {
+        editors.forEach { $0.session.active.redraw.send() }
+    }
 }
 
 @MainActor enum MainMenu {
@@ -204,12 +254,12 @@ import MSoundShared
         func item(_ title: String, _ sel: Selector, _ key: String = "", _ mods: NSEvent.ModifierFlags = .command) -> NSMenuItem {
             let i = NSMenuItem(title: title, action: sel, keyEquivalent: key); i.target = t; i.keyEquivalentModifierMask = mods; return i
         }
-        func add(_ title: String, _ items: [NSMenuItem]) {
+        @discardableResult func add(_ title: String, _ items: [NSMenuItem]) -> NSMenu {
             let m = NSMenu(title: title)
             items.forEach { $0.isSeparatorItem ? m.addItem(.separator()) : m.addItem($0) }
-            let top = NSMenuItem(); top.submenu = m; main.addItem(top)
+            let top = NSMenuItem(title: title, action: nil, keyEquivalent: ""); top.submenu = m; main.addItem(top)
+            return m
         }
-        let sep = NSMenuItem.separator()
         add("mSOUND", [item(Loc.t("about"), #selector(AppDelegate.aboutAction)), .separator(), item(Loc.t("settings"), #selector(AppDelegate.settingsAction), ","), .separator(), item(Loc.t("quit"), #selector(AppDelegate.quitAction), "q")])
         add(Loc.t("menuFile"), [item(Loc.t("open"), #selector(AppDelegate.openAction), "o"), item(Loc.t("merge"), #selector(AppDelegate.importAction), "i"), item(Loc.t("recToggle"), #selector(AppDelegate.recordAction), "r"), item(Loc.t("close"), #selector(AppDelegate.closeAction), "w"),
                                 .separator(), item(Loc.t("export"), #selector(AppDelegate.exportAction), "e")])
@@ -227,7 +277,25 @@ import MSoundShared
                                 item(Loc.t("toEnd"), #selector(AppDelegate.endAction), "\u{F72B}", .command), .separator(),
                                 item(Loc.t("zoomIn"), #selector(AppDelegate.zoomInAction), "+"), item(Loc.t("zoomOut"), #selector(AppDelegate.zoomOutAction), "-"),
                                 item(Loc.t("fit"), #selector(AppDelegate.fitAction), "0")])
-        _ = sep
+        let choice = InterfaceLanguageSettings.shared.choice
+        add(Loc.t("language"), InterfaceLanguage.allCases.map { language in
+            let entry = item(language.menuTitle, #selector(AppDelegate.languageAction))
+            entry.representedObject = language.rawValue
+            entry.state = language == choice ? .on : .off
+            return entry
+        })
+
+        let window = add(Loc.t("menuWindow"), [
+            NSMenuItem(title: Loc.t("minimize"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m"),
+            NSMenuItem(title: Loc.t("windowZoom"), action: #selector(NSWindow.performZoom(_:)), keyEquivalent: ""),
+            .separator(),
+            NSMenuItem(title: Loc.t("bringAllToFront"), action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        ])
+        let help = add(Loc.t("menuHelp"), Updater.isLocalPreview ? [] : [
+            item(Loc.t("updCheck") + "…", #selector(AppDelegate.updatesAction))
+        ])
         NSApp.mainMenu = main
+        NSApp.windowsMenu = window
+        NSApp.helpMenu = help
     }
 }

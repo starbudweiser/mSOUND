@@ -20,7 +20,8 @@ enum ShortcutAction: String, CaseIterable {
         }
     }
     var shortTitle: String { Loc.t("sc_" + rawValue + "_s") }
-    var title: String { Loc.t("sc_" + rawValue) }
+    var titleKey: String { "sc_" + rawValue }
+    var title: String { Loc.t(titleKey) }
 
     /// Chaîne de filtres ; nil pour « Normaliser » (traitement propre au document).
     var steps: [FilterStep]? {
@@ -37,9 +38,19 @@ enum ShortcutAction: String, CaseIterable {
     /// Sélection ou tout l'échantillon ; avec ⌥ : toutes les timelines.
     @MainActor func run(doc: EditorDocument, session: EditorSession) {
         let all = NSEvent.modifierFlags.contains(.option) && session.docs.count > 1
-        if let steps {
-            if all { session.processAll(steps, title: title) } else { doc.process(steps, title: title) }
-        } else if all { session.docs.forEach { $0.normalize() } } else { doc.normalize() }
+        let details: String?
+        switch self {
+        case .normalize: details = "confirmNormalizeDetail"
+        case .isolate: details = "confirmIsolateDetail"
+        case .compress: details = "confirmCompressDetail"
+        default: details = nil
+        }
+        if let details {
+            doc.requestEffect(EffectRequest(titleKey: titleKey, detailsKey: details, steps: steps, allTimelines: all))
+        } else if let steps {
+            if all { session.processAll(steps, titleKey: titleKey) }
+            else { doc.process(steps, titleKey: titleKey) }
+        }
     }
 }
 
@@ -49,14 +60,11 @@ struct ShortcutButtons: View {
     let session: EditorSession
     @AppStorage("shortcuts") private var raw = ShortcutAction.defaults
     var body: some View {
-        ForEach(ShortcutAction.parse(raw), id: \.self) { a in
-            Button { a.run(doc: doc, session: session) } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: a.symbol).font(.system(size: 13, weight: .medium))
-                    Text(a.shortTitle).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
-                }.foregroundColor(Theme.text).padding(.horizontal, 10).frame(height: 30).contentShape(Rectangle())
-            }.buttonStyle(.plain).disabled(doc.working != nil).opacity(doc.working != nil ? 0.4 : 1)
-                .help(a.title + (session.docs.count > 1 ? " — ⌥ : " + Loc.t("scopeAll", session.docs.count) : ""))
+        ForEach(Array(ShortcutAction.parse(raw).prefix(3).enumerated()), id: \.offset) { _, action in
+            ToolIcon(symbol: action.symbol, title: action.shortTitle, detail: action.title,
+                     enabled: doc.working == nil && !session.batchRunning) {
+                action.run(doc: doc, session: session)
+            }
         }
     }
 }
@@ -76,23 +84,11 @@ struct ShortcutSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(0..<3, id: \.self) { i in
-                HStack(spacing: 10) {
-                    Text("\(i + 1)").font(.system(size: 12, weight: .semibold)).foregroundColor(Theme.text2).frame(width: 14)
-                    Menu {
-                        ForEach(ShortcutAction.allCases, id: \.self) { a in
-                            Button { set(i, a) } label: { Label(a.title, systemImage: slots[i] == a ? "checkmark" : a.symbol) }
-                        }
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: slots[i].symbol).font(.system(size: 13, weight: .medium)).frame(width: 18)
-                            Text(slots[i].title).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
-                            Spacer(minLength: 8)
-                            Image(systemName: "chevron.up.chevron.down").font(.system(size: 9, weight: .semibold)).foregroundColor(Theme.text2)
-                        }
-                        .foregroundColor(Theme.text).padding(.horizontal, 12).frame(height: 30).frame(maxWidth: .infinity)
-                        .background(Theme.ctl).clipShape(RoundedRectangle(cornerRadius: Theme.radius)).contentShape(Rectangle())
-                    }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-                }
+                Picker("\(i + 1).", selection: Binding(get: { slots[i] }, set: { set(i, $0) })) {
+                    ForEach(ShortcutAction.allCases, id: \.self) { action in
+                        Text(action.title).tag(action)
+                    }
+                }.pickerStyle(.menu)
             }
         }.frame(maxWidth: .infinity)
     }

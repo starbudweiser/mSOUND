@@ -14,6 +14,8 @@ final class WaveformView: NSView {
     init(doc: EditorDocument) {
         self.doc = doc
         super.init(frame: .zero)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
         wantsLayer = true
         layer?.cornerRadius = Theme.radius
         layer?.masksToBounds = true
@@ -21,6 +23,7 @@ final class WaveformView: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    override func accessibilityLabel() -> String? { Loc.t("waveform") }
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override func layout() { super.layout(); doc.viewWidth = bounds.width }
@@ -29,13 +32,11 @@ final class WaveformView: NSView {
 
     // MARK: Dessin
     override func draw(_ dirty: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        guard bounds.width > 0, bounds.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = isDark
-        let bg = dark ? NSColor(srgbRed: 0.125, green: 0.125, blue: 0.14, alpha: 1) : NSColor(srgbRed: 0.95, green: 0.92, blue: 0.85, alpha: 1)
-        let wave = dark ? NSColor(srgbRed: 0.18, green: 0.83, blue: 0.75, alpha: 1) : NSColor(srgbRed: 0.66, green: 0.41, blue: 0.10, alpha: 1)
-        let accent = dark ? NSColor(srgbRed: 0.04, green: 0.52, blue: 1, alpha: 1) : NSColor(srgbRed: 0.73, green: 0.45, blue: 0.10, alpha: 1)
-        let muted = dark ? NSColor(white: 0.6, alpha: 1) : NSColor(srgbRed: 0.49, green: 0.45, blue: 0.35, alpha: 1)
-        let head = dark ? NSColor(srgbRed: 0.18, green: 0.83, blue: 0.75, alpha: 1) : NSColor(srgbRed: 0.05, green: 0.58, blue: 0.53, alpha: 1)
+        let palette = WavePalette(dark: dark)
+        let bg = palette.background, wave = palette.wave, accent = palette.accent, head = palette.playhead
+        let muted = palette.guide
         bg.setFill(); bounds.fill()
 
         let area = bounds.height - rulerH
@@ -74,7 +75,7 @@ final class WaveformView: NSView {
             let x = doc.x(forFrame: m.frame)
             guard x >= 0 && x <= bounds.width else { continue }
             muted.withAlphaComponent(0.6).setFill(); NSRect(x: x, y: rulerH, width: 1, height: area).fill()
-            (m.name as NSString).draw(at: NSPoint(x: x + 4, y: rulerH + 3), withAttributes: attrs)
+            (doc.markerLabel(m) as NSString).draw(at: NSPoint(x: x + 4, y: rulerH + 3), withAttributes: attrs)
         }
         // Règle
         drawRuler(muted: muted, ctx: ctx)
@@ -117,7 +118,7 @@ final class WaveformView: NSView {
     @objc private func ctxPaste() { doc.paste() }
     @objc private func ctxDelete() { doc.deleteSel() }
     @objc private func ctxKeep() { doc.keepSel() }
-    @objc private func ctxNorm() { doc.normalize() }
+    @objc private func ctxNorm() { doc.requestEffect(.normalize) }
     @objc private func ctxFadeIn() { doc.fadeIn() }
     @objc private func ctxFadeOut() { doc.fadeOut() }
     @objc private func ctxMarker() { doc.addMarker() }

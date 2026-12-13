@@ -58,19 +58,19 @@ extension NSAlert {
 enum AppAlert {
     @MainActor static func show(_ message: String, info: String? = nil) {
         let a = NSAlert(); a.messageText = message; if let info { a.informativeText = info }
-        a.addButton(withTitle: "OK")
+        a.addButton(withTitle: Loc.t("ok"))
         a.runCenteredOnAppWindow()
     }
 }
 
 /// `.appAlert($texte)` : affiche l'alerte centrée quand le texte apparaît, puis le remet à nil.
 struct AppAlertModifier: ViewModifier {
-    @Binding var message: String?
+    @Binding var message: LocalizedFailure?
     func body(content: Content) -> some View {
         content.onChange(of: message) { _, new in
             guard let new else { return }
-            DispatchQueue.main.async { AppAlert.show(new); message = nil }
+            DispatchQueue.main.async { AppAlert.show(new.text); message = nil }
         }
     }
 }
-extension View { func appAlert(_ message: Binding<String?>) -> some View { modifier(AppAlertModifier(message: message)) } }
+extension View { func appAlert(_ message: Binding<LocalizedFailure?>) -> some View { modifier(AppAlertModifier(message: message)) } }

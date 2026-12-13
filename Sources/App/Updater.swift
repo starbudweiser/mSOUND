@@ -13,8 +13,10 @@ final class Updater: ObservableObject {
         case upToDate
         case available(version: String)
         case downloading
-        case failed(String)
+        case failed(LocalizedFailure)
     }
+
+    nonisolated static var isLocalPreview: Bool { Bundle.main.bundleIdentifier == "fr.stephan.msound.preview" }
 
     static let repo = "starbudweiser/mSOUND"
     static let teamID = "35KLMK53PN"                   // seule signature acceptée pour une mise à jour
@@ -37,7 +39,7 @@ final class Updater: ObservableObject {
     }
 
     func check() async {
-        guard !checking, state != .downloading else { return }
+        guard !Self.isLocalPreview, !checking, state != .downloading else { return }
         checking = true; state = .checking
         defer { checking = false }
         do {
@@ -56,13 +58,13 @@ final class Updater: ObservableObject {
             assetURL = url
             state = .available(version: tag.trimmingCharacters(in: CharacterSet(charactersIn: "vV")))
         } catch {
-            state = .failed(error.localizedDescription)
+            state = .failed(LocalizedFailure(error))
         }
     }
 
     /// Télécharge la nouvelle version, vérifie sa signature, puis remplace l'appli et la relance.
     func install() async {
-        guard case .available = state, let url = assetURL else { return }
+        guard !Self.isLocalPreview, case .available = state, let url = assetURL else { return }
         guard !Updater.busy else { return }            // jamais pendant un traitement ni avec un éditeur ouvert
         state = .downloading
         do {
@@ -79,7 +81,7 @@ final class Updater: ObservableObject {
             guard !Updater.busy else { state = .available(version: availableVersion); return }   // une sauvegarde a démarré entre-temps
             try Self.swapAndRelaunch(new: app, work: work)
         } catch {
-            state = .failed(error.localizedDescription)
+            state = .failed(LocalizedFailure(error))
         }
     }
 
@@ -90,12 +92,12 @@ final class Updater: ObservableObject {
 
     enum UpdateError: LocalizedError {
         case noRelease, download, badSignature, badVersion
-        var errorDescription: String? {
+        var messageKey: String {
             switch self {
-            case .noRelease: return Loc.t("updErrNone")
-            case .download: return Loc.t("updErrDownload")
-            case .badSignature: return Loc.t("updErrSig")
-            case .badVersion: return Loc.t("updErrVersion")
+            case .noRelease: return "updErrNone"
+            case .download: return "updErrDownload"
+            case .badSignature: return "updErrSig"
+            case .badVersion: return "updErrVersion"
             }
         }
     }

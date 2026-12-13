@@ -26,7 +26,9 @@ final class EditorDocument: ObservableObject {
     @Published var selection: Range<Int64>?
     @Published var revision = 0              // change à chaque modification du montage
     @Published var peaksProgress: Double = 0
-    @Published var message: String?
+    @Published var message: LocalizedFailure?
+    @Published var isChoosingExport = false
+    var lastExportAttempt: EditorExportAttempt?
     @Published var exportFormat: AudioFormat = .m4a
     @Published var exportKbps = Prefs.bitrate
     @Published var volume: Float = 1 { didSet { player?.volume = volume } }
@@ -173,7 +175,7 @@ final class EditorDocument: ObservableObject {
             timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
                 MainActor.assumeIsolated { self?.tick() }
             }
-        } catch { message = error.localizedDescription }
+        } catch { message = LocalizedFailure(error) }
     }
 
     func pause() {
@@ -209,51 +211,99 @@ final class EditorDocument: ObservableObject {
 
     // MARK: - Édition
 
-    struct Working { var title: String; var progress: Double }
-    @Published var working: Working?
+    struct Working {
+        let titleKey: String
+        var progress = 0.0
+        var isCancelling = false
+    }
+
+    @Published private(set) var working: Working?
+    @Published var lastWorkStatus: String?
+    @Published var pendingEffect: EffectRequest?
     private var workToken: CancelToken?
 
-    /// Applique une chaîne de filtres à la sélection (ou à tout) : rendu en arrière-plan, puis remplacement annulable dans le montage.
-    private var workDone: (() -> Void)?
-    func process(_ steps: [FilterStep], title: String, whole: Bool = false, completion: (() -> Void)? = nil) {
+    private func beginWork(_ titleKey: String) -> CancelToken {
+        let token = CancelToken()
+        workToken = token
+        lastWorkStatus = nil
+        working = Working(titleKey: titleKey)
+        return token
+    }
+
+    private func updateWork(_ token: CancelToken, progress: Double) {
+        guard workToken === token, !token.isCancelled else { return }
+        let value = min(1, max(working?.progress ?? 0, progress))
+        working?.progress = value
+    }
+
+    @discardableResult
+    private func endWork(_ token: CancelToken, error: Error? = nil) -> Bool {
+        guard workToken === token else { return false }
+        let cancelled = token.isCancelled || (error as? ConvertError) == .cancelled
+        workToken = nil
+        working = nil
+        if cancelled {
+            lastWorkStatus = "cancelled"
+            return false
+        }
+        if let error {
+            message = (error as? FilterError) != nil ? .key("filterSilent") : LocalizedFailure(error)
+            return false
+        }
+        lastWorkStatus = "done"
+        return true
+    }
+
+    func cancelWork() {
+        workToken?.cancel()
+        working?.isCancelling = true
+    }
+
+    func requestEffect(_ request: EffectRequest) {
+        guard working == nil, pendingEffect == nil, !isChoosingExport, total > 0 else { return }
+        pendingEffect = request
+    }
+
+    /// Render in the background and replace the selected clips only after a successful result.
+    func process(_ steps: [FilterStep], titleKey: String, whole: Bool = false, completion: (() -> Void)? = nil) {
         guard working == nil, total > 0 else { completion?(); return }
-        workDone = completion
-        if transport.isPlaying { pause() }
         let range = (whole ? nil : selection) ?? 0..<total
-        let hadSel = !whole && selection != nil
+        let hadSelection = !whole && selection != nil
         let clips = model.clips(in: range)
-        guard !clips.isEmpty else { workDone = nil; completion?(); return }
-        let tint = clips[0].tint
-        let token = CancelToken(); workToken = token
-        working = Working(title: title, progress: 0)
+        guard let tint = clips.first?.tint else { completion?(); return }
+        if transport.isPlaying { pause() }
+        let token = beginWork(titleKey)
         Task.detached { [weak self] in
             do {
-                let r = try Filters.apply(steps, to: clips, token: token) { p in Task { @MainActor in self?.working?.progress = p } }
-                await MainActor.run { self?.finishWork(range: range, hadSel: hadSel, url: r.url, frames: r.frames, tint: tint) }
+                let result = try Filters.apply(steps, to: clips, token: token) { progress in
+                    Task { @MainActor in self?.updateWork(token, progress: progress) }
+                }
+                await MainActor.run {
+                    defer { completion?() }
+                    guard let self, self.endWork(token) else {
+                        try? FileManager.default.removeItem(at: result.url)
+                        return
+                    }
+                    self.startPeaks(for: result.url)
+                    var clip = Clip(source: result.url, start: 0, length: result.frames)
+                    clip.tint = tint
+                    self.edited { self.model.replace(range, with: [clip]) }
+                    if hadSelection { self.selection = range; self.redraw.send() }
+                    self.lastWorkStatus = "done"
+                }
             } catch {
-                await MainActor.run { self?.failWork(error) }
+                await MainActor.run {
+                    self?.endWork(token, error: error)
+                    completion?()
+                }
             }
         }
-    }
-    func cancelWork() { workToken?.cancel() }
-    private func finishWork(range: Range<Int64>, hadSel: Bool, url: URL, frames: Int64, tint: Int) {
-        working = nil
-        startPeaks(for: url)
-        var nc = Clip(source: url, start: 0, length: frames); nc.tint = tint
-        edited { model.replace(range, with: [nc]) }
-        if hadSel { selection = range; redraw.send() }
-        let d = workDone; workDone = nil; d?()
-    }
-    private func failWork(_ e: Error) {
-        working = nil
-        if (e as? ConvertError) == .cancelled { return }
-        message = (e as? FilterError) != nil ? Loc.t("filterSilent") : e.localizedDescription
-        let d = workDone; workDone = nil; d?()
     }
 
     private func edited(_ block: () -> Void) {
         guard working == nil else { return }
         if transport.isPlaying { pause() }
+        lastWorkStatus = nil
         block()
         selection = nil
         transport.playhead = min(transport.playhead, total)
@@ -294,15 +344,21 @@ final class EditorDocument: ObservableObject {
             return i.sampleRate != rate || Int(i.channels) != ch
         }
         if !mismatch { finishPaste(clips, at: at); return }
-        let token = CancelToken(); workToken = token
-        working = Working(title: Loc.t("importing"), progress: 0)
+        let token = beginWork("importing")
         let tint = clips[0].tint, toRender = clips
         Task.detached { [weak self] in
             do {
-                let r = try Filters.render(toRender, rate: rate, channels: ch, token: token) { p in Task { @MainActor in self?.working?.progress = p } }
-                var c = Clip(source: r.url, start: 0, length: r.frames); c.tint = tint
-                await MainActor.run { self?.working = nil; self?.finishPaste([c], at: at) }
-            } catch { await MainActor.run { self?.failWork(error) } }
+                let r = try Filters.render(toRender, rate: rate, channels: ch, token: token) { p in Task { @MainActor in self?.updateWork(token, progress: p) } }
+                await MainActor.run {
+                    guard let self, self.endWork(token) else {
+                        try? FileManager.default.removeItem(at: r.url)
+                        return
+                    }
+                    var clip = Clip(source: r.url, start: 0, length: r.frames)
+                    clip.tint = tint
+                    self.finishPaste([clip], at: at)
+                }
+            } catch { await MainActor.run { self?.endWork(token, error: error) } }
         }
     }
     private func finishPaste(_ clips: [Clip], at: Int64) {
@@ -340,20 +396,34 @@ final class EditorDocument: ObservableObject {
         effect { model.fade(r, fadeIn: false) }
     }
     /// Amène la crête de la sélection (ou de tout l'échantillon) à −1 dBFS.
-    func normalize() {
-        guard working == nil, total > 0 else { return }
-        let range = selection ?? 0..<total
+    func normalize(whole: Bool = false, completion: (() -> Void)? = nil) {
+        guard working == nil, total > 0 else { completion?(); return }
+        let range = (whole ? nil : selection) ?? 0..<total
         let clips = model.clips(in: range)
-        guard !clips.isEmpty else { return }
-        working = Working(title: Loc.t("normalizing"), progress: 0)
+        guard !clips.isEmpty else { completion?(); return }
+        let token = beginWork("normalizing")
         Task.detached { [weak self] in
-            let peak = (try? Effects.peak(of: clips)) ?? 0
-            await MainActor.run {
-                guard let self else { return }
-                self.working = nil
-                guard peak > 0.000_01 else { self.message = Loc.t("silentSel"); return }
-                let f = powf(10, -1.0 / 20) / peak
-                self.effect { self.model.applyGain(range, factor: f) }
+            do {
+                let peak = try Effects.peak(of: clips, token: token) { progress in
+                    Task { @MainActor in self?.updateWork(token, progress: progress) }
+                }
+                await MainActor.run {
+                    defer { completion?() }
+                    guard let self, self.endWork(token) else { return }
+                    guard peak > 0.000_01 else {
+                        self.lastWorkStatus = nil
+                        self.message = .key("silentSel")
+                        return
+                    }
+                    let factor = powf(10, -1.0 / 20) / peak
+                    self.effect { self.model.applyGain(range, factor: factor) }
+                    self.lastWorkStatus = "done"
+                }
+            } catch {
+                await MainActor.run {
+                    self?.endWork(token, error: error)
+                    completion?()
+                }
             }
         }
     }
@@ -365,7 +435,14 @@ final class EditorDocument: ObservableObject {
         if transport.playhead < scroll || transport.playhead > scroll + visibleFrames { scrollTo(centerFrame: f) }
         redraw.send()
     }
-    func splitHere() { let f = transport.playhead; edited { model.addMarker(at: f, name: Loc.t("markerName", model.markers.count + 1)) } }
+    func splitHere() {
+        let frame = transport.playhead
+        edited { model.addMarker(at: frame, name: "", number: model.markers.count + 1) }
+    }
+
+    func markerLabel(_ marker: Marker) -> String {
+        marker.number.map { Loc.t("markerName", $0) } ?? marker.name
+    }
     func addMarker() { splitHere() }
     func removeMarker(_ id: UUID) { edited { model.removeMarker(id) } }
     func undo() { edited { model.undo() } }
@@ -376,10 +453,10 @@ final class EditorDocument: ObservableObject {
     /// Repères à la fin de chaque silence (≥ 0,5 s sous −50 dB).
     func markSilences() {
         guard let pd = peaks[url], pd.ready else { return }
-        let list = pd.silences().map { Marker(frame: $0.1, name: Loc.t("markerName", 0)) }
-        var n = model.markers.count
-        let named = list.map { m -> Marker in n += 1; return Marker(frame: m.frame, name: Loc.t("markerName", n)) }
-        edited { model.addMarkers(named.filter { $0.frame < total }) }
+        let first = model.markers.count + 1
+        let frames = pd.silences().map { $0.1 }.filter { $0 < total }
+        let markers = frames.enumerated().map { Marker(frame: $0.element, name: "", number: first + $0.offset) }
+        edited { model.addMarkers(markers) }
     }
 
     /// Noms des échantillons par couleur (légende de l'inspecteur).
@@ -393,26 +470,36 @@ final class EditorDocument: ObservableObject {
         if transport.isPlaying { pause() }
         let at = playheadMoved ? min(transport.playhead, total) : total
         let rate = info.sampleRate, ch = Int(info.channels)
-        let token = CancelToken(); workToken = token
-        working = Working(title: Loc.t("importing"), progress: 0)
+        let token = beginWork("importing")
         Task.detached { [weak self] in
             var prepared: [(URL, URL, Int64)] = []        // original, fichier utilisé, trames
             do {
                 for (k, u) in urls.enumerated() {
                     let r = try Filters.conform(u, rate: rate, channels: ch, token: token) { p in
-                        Task { @MainActor in self?.working?.progress = (Double(k) + p) / Double(urls.count) }
+                        Task { @MainActor in self?.updateWork(token, progress: (Double(k) + p) / Double(urls.count)) }
                     }
                     guard r.frames > 0 else { continue }
                     prepared.append((u, r.url, r.frames))
                 }
-                await MainActor.run { self?.finishImport(prepared, at: at) }
+                let result = prepared
+                await MainActor.run {
+                    guard let self, self.endWork(token) else {
+                        for (original, rendered, _) in result where original != rendered {
+                            try? FileManager.default.removeItem(at: rendered)
+                        }
+                        return
+                    }
+                    self.finishImport(result, at: at)
+                }
             } catch {
-                await MainActor.run { self?.failWork(error) }
+                for (original, rendered, _) in prepared where original != rendered {
+                    try? FileManager.default.removeItem(at: rendered)
+                }
+                await MainActor.run { self?.endWork(token, error: error) }
             }
         }
     }
     private func finishImport(_ list: [(URL, URL, Int64)], at: Int64) {
-        working = nil
         guard !list.isEmpty else { return }
         var tint = (model.clips.map { $0.tint }.max() ?? 0)
         var clips: [Clip] = []
@@ -431,19 +518,4 @@ final class EditorDocument: ObservableObject {
         redraw.send()
     }
 
-    // MARK: - Export
-
-    func export(whole: Bool = false) {
-        let sel = whole ? nil : selection
-        let clips = sel.map { model.clips(in: $0) } ?? model.clips
-        guard !clips.isEmpty else { return }
-        let suffix = sel != nil ? Loc.t("selSuffix") : (model.clips.count == 1 && model.clips[0].start == 0 && model.clips[0].length == info.frames ? nil : Loc.t("edited"))
-        let base = name + (suffix.map { " (\($0))" } ?? "")
-        let format = exportFormat, kbps = exportKbps, dir = url.deletingLastPathComponent()
-        ProgressPanelController.shared.addCustom(name: base, format: format) { token, progress in
-            var o = ConvertOptions(); o.bitrateKbps = kbps; o.cancelToken = token
-            return try Converter().export(clips, to: format, options: o, baseName: base, directory: dir, progress: progress)
-        }
-    }
 }
-

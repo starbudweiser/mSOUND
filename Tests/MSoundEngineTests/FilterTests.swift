@@ -53,6 +53,21 @@ final class FilterTests: XCTestCase {
         return 20 * log10(max(amp, 1e-12))
     }
 
+    func testPeakAnalysisReportsProgressAndCancelsBetweenBuffers() throws {
+        let audio = try make(seconds: 2) { _ in 0.25 }
+        let clips = try clips(audio)
+        let token = CancelToken()
+        var progress = 0.0
+
+        XCTAssertThrowsError(try Effects.peak(of: clips, token: token) { value in
+            progress = value
+            token.cancel()
+        }) { XCTAssertEqual($0 as? ConvertError, .cancelled) }
+        XCTAssertGreaterThan(progress, 0)
+        XCTAssertLessThan(progress, 1)
+        XCTAssertEqual(try Effects.peak(of: clips), 0.25, accuracy: 0.001)
+    }
+
     // MARK: Mesures
 
     func testLoudnessMeterReferenceTone() throws {

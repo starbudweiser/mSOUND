@@ -11,7 +11,7 @@ import MSoundShared
     @Published private(set) var elapsed: Double = 0
     @Published private(set) var levels: [Float] = [-120]        // dBFS par canal, avec retombée
     @Published private(set) var peakHold: [Float] = [-120]
-    @Published var error: String?
+    @Published var error: LocalizedFailure?
 
     private let engine = AVAudioEngine()
     private var sink: Sink?
@@ -50,18 +50,18 @@ import MSoundShared
         case .authorized: begin(onFinished)
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .audio) { ok in
-                DispatchQueue.main.async { if ok { self.begin(onFinished) } else { self.fail(Loc.t("recDenied")) } }
+                DispatchQueue.main.async { if ok { self.begin(onFinished) } else { self.fail(.key("recDenied")) } }
             }
-        default: fail(Loc.t("recDenied"))
+        default: fail(.key("recDenied"))
         }
     }
 
-    private func fail(_ m: String) { starting = false; error = m }
+    private func fail(_ m: LocalizedFailure) { starting = false; error = m }
 
     private func begin(_ onFinished: @escaping (URL) -> Void) {
         let input = engine.inputNode
         let fmt = input.outputFormat(forBus: 0)
-        guard fmt.channelCount > 0, fmt.sampleRate > 0 else { fail(Loc.t("recNoInput")); return }
+        guard fmt.channelCount > 0, fmt.sampleRate > 0 else { fail(.key("recNoInput")); return }
         do {
             try FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
             let stamp = DateFormatter(); stamp.dateFormat = "yyyy-MM-dd HH-mm-ss"
@@ -94,13 +94,13 @@ import MSoundShared
             // Garde-fou : si aucune donnée n'arrive du micro, on abandonne au lieu de rester bloqué sur 00:00.
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self, weak sink] in
                 guard let self, self.isRecording, let sink, self.sink === sink, sink.frames == 0 else { return }
-                self.stop(save: false); self.error = Loc.t("recNoSignal")
+                self.stop(save: false); self.error = .key("recNoSignal")
             }
             levels = [Float](repeating: -120, count: min(channels, 2)); peakHold = levels
             elapsed = 0; isRecording = true; starting = false
         } catch {
             input.removeTap(onBus: 0)
-            fail(error.localizedDescription)
+            fail(LocalizedFailure(error))
         }
     }
 
@@ -115,7 +115,7 @@ import MSoundShared
         guard isRecording else { return }
         let had = (sink?.frames ?? 0) > 0
         stop(save: had)
-        if !had { error = Loc.t("recNoSignal") }
+        if !had { error = .key("recNoSignal") }
     }
 
     /// Arrête l'enregistrement : `save` = vrai garde le fichier et le transmet ; faux l'efface.

@@ -33,6 +33,7 @@ public struct BatchQueue: Sendable {
                     group.addTask {
                         onEvent(.started(job))
                         do {
+                            if Task.isCancelled || job.token.isCancelled { throw ConvertError.cancelled }
                             var o = options; o.cancelToken = job.token
                             let out = try Converter().convert(job.source, to: format, options: o) {
                                 onEvent(.progress(job, $0))

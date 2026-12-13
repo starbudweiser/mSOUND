@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import MSoundEngine
+import MSoundShared
 
 /// Vue d'ensemble du fichier entier (bâtons fins) avec le cadre de la zone affichée ; cliquer ou glisser pour naviguer.
 final class OverviewView: NSView {
@@ -10,19 +11,20 @@ final class OverviewView: NSView {
     init(doc: EditorDocument) {
         self.doc = doc
         super.init(frame: .zero)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
         wantsLayer = true; layer?.cornerRadius = Theme.radius; layer?.masksToBounds = true
         doc.redraw.receive(on: RunLoop.main).sink { [weak self] in self?.needsDisplay = true }.store(in: &bag)
     }
     required init?(coder: NSCoder) { fatalError() }
+    override func accessibilityLabel() -> String? { Loc.t("overview") }
     override var isFlipped: Bool { true }
 
     override func draw(_ dirty: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        guard bounds.width > 0, bounds.height > 0, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let bg = dark ? NSColor(srgbRed: 0.125, green: 0.125, blue: 0.14, alpha: 1) : NSColor(srgbRed: 0.95, green: 0.92, blue: 0.85, alpha: 1)
-        let wave = dark ? NSColor(srgbRed: 0.18, green: 0.83, blue: 0.75, alpha: 1) : NSColor(srgbRed: 0.66, green: 0.41, blue: 0.10, alpha: 1)
-        let accent = dark ? NSColor(srgbRed: 0.04, green: 0.52, blue: 1, alpha: 1) : NSColor(srgbRed: 0.73, green: 0.45, blue: 0.10, alpha: 1)
-        let head = dark ? NSColor(srgbRed: 0.18, green: 0.83, blue: 0.75, alpha: 1) : NSColor(srgbRed: 0.05, green: 0.58, blue: 0.53, alpha: 1)
+        let palette = WavePalette(dark: dark)
+        let bg = palette.background, wave = palette.wave, accent = palette.accent, head = palette.playhead
         bg.setFill(); bounds.fill()
         let total = max(doc.total, 1)
         let pitch: CGFloat = 3, barW: CGFloat = 2

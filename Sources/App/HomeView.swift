@@ -16,7 +16,7 @@ struct HomeView: View {
     var body: some View {
         VStack(spacing: 16) {
             VStack(spacing: 4) {
-                brandName(22)
+                BrandLockup(size: 23)
                 Text(Loc.t("aboutTagline")).font(.system(size: 12)).foregroundColor(Theme.text2).multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }.padding(.top, 8)
@@ -25,8 +25,8 @@ struct HomeView: View {
                 Image(systemName: "waveform").font(.system(size: 34, weight: .light)).foregroundColor(dropping ? Theme.accent : Theme.text2)
                 Text(Loc.t("homeDrop")).font(.system(size: 14, weight: .medium)).foregroundColor(Theme.text)
                 HStack(spacing: 8) {
-                    Button(Loc.t("homeOpen"), action: openPanel).buttonStyle(FlatButton(primary: true))
-                    Button(action: record) { HStack(spacing: 6) { Image(systemName: "record.circle").foregroundColor(Theme.danger); Text(Loc.t("recStart")) } }.buttonStyle(FlatButton())
+                    Button(Loc.t("homeOpen"), action: openPanel).buttonStyle(.borderedProminent)
+                    Button(action: record) { HStack(spacing: 6) { Image(systemName: "record.circle").foregroundColor(Theme.danger); Text(Loc.t("recStart")) } }.buttonStyle(.bordered)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 190)
@@ -59,7 +59,7 @@ struct HomeView: View {
             HStack {
                 Text(Loc.t("homeHint")).font(.system(size: 11.5)).foregroundColor(Theme.text2).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 12)
-                Button(Loc.t("settings"), action: settings).buttonStyle(FlatButton()).lineLimit(1).fixedSize()
+                Button(Loc.t("settings"), action: settings).buttonStyle(.bordered).lineLimit(1).fixedSize()
             }
         }
         .appAlert($rec.error)

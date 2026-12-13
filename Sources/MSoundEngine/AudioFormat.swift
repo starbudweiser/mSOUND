@@ -61,6 +61,8 @@ public enum ConvertError: Error, LocalizedError, Equatable {
     case unreadable(String)
     case sameFormat
     case encoderFailed(String)
+    case audioSystem(Int32)
+    case destinationChanged
     case cancelled
 
     public var errorDescription: String? {
@@ -68,6 +70,8 @@ public enum ConvertError: Error, LocalizedError, Equatable {
         case .unreadable(let s): return "Fichier illisible : \(s)"
         case .sameFormat: return "Le fichier est déjà dans ce format."
         case .encoderFailed(let s): return "Échec de l'encodage : \(s)"
+        case .audioSystem(let status): return "Erreur audio (\(status))"
+        case .destinationChanged: return "Le fichier de destination a changé."
         case .cancelled: return "Annulé"
         }
     }

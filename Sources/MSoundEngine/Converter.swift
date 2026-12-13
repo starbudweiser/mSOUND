@@ -53,7 +53,8 @@ public struct Converter {
     /// Exporte une suite de segments (montage) dans un seul fichier. Les fréquences peuvent différer d'un segment à l'autre.
     @discardableResult
     public func export(_ clips: [Clip], to format: AudioFormat, options: ConvertOptions = ConvertOptions(),
-                       baseName: String, directory dir: URL, progress: ((Double) -> Void)? = nil) throws -> URL {
+                       baseName: String, directory dir: URL, destination: ExportDestination? = nil,
+                       progress: ((Double) -> Void)? = nil) throws -> URL {
         guard let first = clips.first else { throw ConvertError.unreadable(baseName) }
         var infos: [URL: SourceInfo] = [:]
         for c in clips where infos[c.source] == nil { infos[c.source] = try Converter.info(of: c.source) }
@@ -66,7 +67,8 @@ public struct Converter {
         let total = reader.totalOutFrames
 
         let ext = format.fileExtension
-        let temp = dir.appendingPathComponent(".\(baseName).\(UUID().uuidString.prefix(8)).partial.\(ext)")
+        let stagingDirectory = destination?.url.deletingLastPathComponent() ?? dir
+        let temp = stagingDirectory.appendingPathComponent(".msound-\(UUID().uuidString).partial.\(ext)")
         var final = temp
         try? FileManager.default.removeItem(at: temp)
         do {
@@ -77,6 +79,8 @@ public struct Converter {
                 try encodeNative(reader: reader, to: temp, format: format, rate: outRate, channels: channels, bits: bits,
                                  frames: total, kbps: options.bitrateKbps, token: options.cancelToken, progress: progress)
             }
+            if let destination { return try destination.place(temp, token: options.cancelToken) }
+            if Task.isCancelled || options.cancelToken?.isCancelled == true { throw ConvertError.cancelled }
             // Déplacement sans écrasement ; en cas de course entre deux tâches, on cherche le nom libre suivant.
             var placed = false
             for _ in 0..<100 {
@@ -100,12 +104,13 @@ public struct Converter {
         var out = Converter.outputASBD(format, rate: rate, channels: channels, bits: bits)
         var dstRef: ExtAudioFileRef?
         try check(ExtAudioFileCreateWithURL(url as CFURL, Converter.fileType(format), &out, nil,
-                                            AudioFileFlags.eraseFile.rawValue, &dstRef), "création du fichier")
+                                            AudioFileFlags.eraseFile.rawValue, &dstRef))
         guard let dst = dstRef else { throw ConvertError.encoderFailed("création") }
-        defer { ExtAudioFileDispose(dst) }
+        var closed = false
+        defer { if !closed { ExtAudioFileDispose(dst) } }
         var client = reader.clientFormat
         try check(ExtAudioFileSetProperty(dst, kExtAudioFileProperty_ClientDataFormat,
-                                          UInt32(MemoryLayout<AudioStreamBasicDescription>.size), &client), "format client (sortie)")
+                                          UInt32(MemoryLayout<AudioStreamBasicDescription>.size), &client))
 
         if format == .m4a {
             var conv: AudioConverterRef?
@@ -128,10 +133,13 @@ public struct Converter {
             let n = try reader.read(into: raw, maxFrames: chunk)
             if n == 0 { break }
             var abl = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: channels, mDataByteSize: n * channels * 4, mData: raw))
-            try check(ExtAudioFileWrite(dst, n, &abl), "écriture")
+            try check(ExtAudioFileWrite(dst, n, &abl))
             done += Int64(n)
             progress?(Double(done) / Double(max(frames, 1)))
         }
+        let closeStatus = ExtAudioFileDispose(dst)
+        closed = true
+        try check(closeStatus)
     }
 
     private func encodeMP3(reader: ClipReader, to url: URL, rate: Double, channels: UInt32, frames: Int64, kbps: Int,
@@ -149,7 +157,8 @@ public struct Converter {
 
         FileManager.default.createFile(atPath: url.path, contents: nil)
         guard let fh = try? FileHandle(forWritingTo: url) else { throw ConvertError.encoderFailed("écriture") }
-        defer { try? fh.close() }
+        var closed = false
+        defer { if !closed { try? fh.close() } }
 
         let chunk: UInt32 = 16384
         let bytes = Int(chunk) * Int(channels) * 4
@@ -172,12 +181,15 @@ public struct Converter {
                 w = lame_encode_buffer_interleaved_ieee_float(g, UnsafeMutablePointer(mutating: p), Int32(n), mp3, Int32(mp3Size))
             }
             if w < 0 { throw ConvertError.encoderFailed("LAME \(w)") }
-            if w > 0 { fh.write(Data(bytes: mp3, count: Int(w))) }
+            if w > 0 { try fh.write(contentsOf: Data(bytes: mp3, count: Int(w))) }
             done += Int64(n)
             progress?(Double(done) / Double(max(frames, 1)))
         }
         let tail = lame_encode_flush(g, mp3, Int32(mp3Size))
-        if tail > 0 { fh.write(Data(bytes: mp3, count: Int(tail))) }
+        guard tail >= 0 else { throw ConvertError.encoderFailed("LAME \(tail)") }
+        if tail > 0 { try fh.write(contentsOf: Data(bytes: mp3, count: Int(tail))) }
+        try fh.close()
+        closed = true
     }
 
     // MARK: - Utilitaires
@@ -234,8 +246,8 @@ public struct Converter {
         return url
     }
 
-    private func check(_ status: OSStatus, _ what: String) throws {
-        if status != noErr { throw ConvertError.encoderFailed("\(what) (\(status))") }
+    private func check(_ status: OSStatus) throws {
+        if status != noErr { throw ConvertError.audioSystem(status) }
     }
 }
 

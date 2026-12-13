@@ -18,7 +18,7 @@ final class MSoundFinderSync: FIFinderSync {
               urls.allSatisfy(Self.isAudioFile) else { return nil }
         let menu = NSMenu(title: "mSOUND")
         for (i, f) in Prefs.menuFormats(domain: domain).enumerated() {
-            let item = NSMenuItem(title: f == "edit" ? Loc.t("editWith") : Loc.t("convertTo", Prefs.displayName(f)), action: #selector(convert(_:)), keyEquivalent: "")
+            let item = NSMenuItem(title: f == "edit" ? Loc.inDomain(domain, "editWith") : Loc.inDomain(domain, "convertTo", Prefs.displayName(f)), action: #selector(convert(_:)), keyEquivalent: "")
             item.target = self
             item.tag = i   // representedObject ne traverse pas le processus du Finder ; le tag, si
             item.image = Self.menuIcon

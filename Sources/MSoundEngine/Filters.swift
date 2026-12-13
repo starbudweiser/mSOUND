@@ -67,9 +67,14 @@ public enum Filters {
     public static func apply(_ steps: [FilterStep], to clips: [Clip], token: CancelToken? = nil,
                              progress: ((Double) -> Void)? = nil) throws -> (url: URL, frames: Int64) {
         let job = try Job(clips: clips, token: token, progress: progress, total: steps.reduce(0) { $0 + $1.passes })
-        for s in steps { try job.run(s) }
-        guard let out = job.lastTemp else { throw FilterError.silent }
-        return (out, job.frames)
+        do {
+            for step in steps { try job.run(step) }
+            guard let out = job.lastTemp else { throw FilterError.silent }
+            return (out, job.frames)
+        } catch {
+            if let unfinished = job.lastTemp { try? FileManager.default.removeItem(at: unfinished) }
+            throw error
+        }
     }
 
     /// Rend une suite de segments (gains et fondus compris) au format voulu dans un seul fichier WAV Float32 du cache.

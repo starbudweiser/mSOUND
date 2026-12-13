@@ -19,7 +19,14 @@ public struct Marker: Equatable, Sendable, Identifiable {
     public let id: UUID
     public var frame: Int64
     public var name: String
-    public init(frame: Int64, name: String, id: UUID = UUID()) { self.id = id; self.frame = frame; self.name = name }
+    public let number: Int?
+
+    public init(frame: Int64, name: String, id: UUID = UUID(), number: Int? = nil) {
+        self.id = id
+        self.frame = frame
+        self.name = name
+        self.number = number
+    }
 }
 
 /// Montage non destructif : liste de segments + repères, annuler/rétablir illimité. Le fichier d'origine n'est jamais modifié.
@@ -187,9 +194,9 @@ public final class EditModel {
         clips = c
     }
 
-    public func addMarker(at frame: Int64, name: String) {
+    public func addMarker(at frame: Int64, name: String, number: Int? = nil) {
         push()
-        markers.append(Marker(frame: max(0, min(frame, totalFrames)), name: name))
+        markers.append(Marker(frame: max(0, min(frame, totalFrames)), name: name, number: number))
         markers.sort { $0.frame < $1.frame }
     }
     public func addMarkers(_ list: [Marker]) {

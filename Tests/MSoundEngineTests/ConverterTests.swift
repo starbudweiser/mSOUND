@@ -67,6 +67,43 @@ final class ConverterTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: a.path))
     }
 
+    func testExplicitExportReplacesOnlyConfirmedDestination() throws {
+        let wav = try makeWAV()
+        let clips = [Clip(source: wav, start: 0, length: 22_050)]
+        let target = dir.appendingPathComponent("selected.flac")
+        let placeholder = Data("previous file".utf8)
+        let stale = try ExportDestination(url: target)
+        try placeholder.write(to: target)
+        XCTAssertThrowsError(try Converter().export(clips, to: .flac, baseName: "selected", directory: dir,
+                                                    destination: stale)) {
+            XCTAssertEqual($0 as? ConvertError, .destinationChanged)
+        }
+        XCTAssertEqual(try Data(contentsOf: target), placeholder)
+
+        let confirmed = try ExportDestination(url: target)
+        let out = try Converter().export(clips, to: .flac, baseName: "selected", directory: dir, destination: confirmed)
+        XCTAssertEqual(out, target)
+        XCTAssertEqual(try Converter.info(of: out).duration, 0.5, accuracy: 0.02)
+    }
+
+    func testCancelledExplicitExportKeepsDestinationAndRemovesPartialOutput() throws {
+        let wav = try makeWAV()
+        let target = dir.appendingPathComponent("selected.flac")
+        let placeholder = Data("previous file".utf8)
+        try placeholder.write(to: target)
+        let confirmed = try ExportDestination(url: target)
+        let token = CancelToken()
+        var options = ConvertOptions()
+        options.cancelToken = token
+        let clips = [Clip(source: wav, start: 0, length: 88_200)]
+        XCTAssertThrowsError(try Converter().export(clips, to: .flac, options: options, baseName: "selected",
+                                                    directory: dir, destination: confirmed) { _ in token.cancel() }) {
+            XCTAssertEqual($0 as? ConvertError, .cancelled)
+        }
+        XCTAssertEqual(try Data(contentsOf: target), placeholder)
+        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: dir.path).contains { $0.contains(".partial.") })
+    }
+
     func testSameFormatRefused() throws {
         let wav = try makeWAV()
         XCTAssertThrowsError(try Converter().convert(wav, to: .wav)) { XCTAssertEqual($0 as? ConvertError, .sameFormat) }

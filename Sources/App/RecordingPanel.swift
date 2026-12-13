@@ -46,8 +46,8 @@ struct RecordingPanel: View {
                 }
             }.frame(maxWidth: 460)
             HStack(spacing: 10) {
-                Button(Loc.t("recStop"), action: stop).buttonStyle(FlatButton(primary: true))
-                Button(Loc.t("recDiscard")) { rec.stop(save: false) }.buttonStyle(FlatButton())
+                Button(Loc.t("recStop"), action: stop).buttonStyle(.borderedProminent)
+                Button(Loc.t("recDiscard")) { rec.stop(save: false) }.buttonStyle(.bordered)
             }
         }
         .padding(.horizontal, 24).padding(.vertical, 28).frame(maxWidth: .infinity, maxHeight: .infinity)

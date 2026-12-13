@@ -19,7 +19,7 @@ public enum Effects {
     }
 
     /// Crête absolue (linéaire) des segments, gain compris.
-    public static func peak(of clips: [Clip], progress: ((Double) -> Void)? = nil) throws -> Float {
+    public static func peak(of clips: [Clip], token: CancelToken? = nil, progress: ((Double) -> Void)? = nil) throws -> Float {
         var infos: [URL: Converter.SourceInfo] = [:]
         for c in clips where infos[c.source] == nil { infos[c.source] = try Converter.info(of: c.source) }
         guard let first = clips.first, let i0 = infos[first.source] else { return 0 }
@@ -31,7 +31,7 @@ public enum Effects {
         defer { raw.deallocate() }
         var peak: Float = 0, done: Int64 = 0
         while true {
-            if Task.isCancelled { throw ConvertError.cancelled }
+            if Task.isCancelled || token?.isCancelled == true { throw ConvertError.cancelled }
             let n = try reader.read(into: raw, maxFrames: chunk)
             if n == 0 { break }
             let p = raw.assumingMemoryBound(to: Float.self)
