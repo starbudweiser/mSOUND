@@ -21,7 +21,7 @@ final class OverviewView: NSView {
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let bg = dark ? NSColor(srgbRed: 0.125, green: 0.125, blue: 0.14, alpha: 1) : NSColor(srgbRed: 0.95, green: 0.92, blue: 0.85, alpha: 1)
         let wave = dark ? NSColor(srgbRed: 0.18, green: 0.83, blue: 0.75, alpha: 1) : NSColor(srgbRed: 0.66, green: 0.41, blue: 0.10, alpha: 1)
-        let accent = dark ? NSColor(srgbRed: 0.941, green: 0.541, blue: 0.322, alpha: 1) : NSColor(srgbRed: 0.851, green: 0.384, blue: 0.169, alpha: 1)
+        let accent = dark ? NSColor(srgbRed: 0.910, green: 0.635, blue: 0.341, alpha: 1) : NSColor(srgbRed: 0.541, green: 0.325, blue: 0.086, alpha: 1)
         let head = dark ? NSColor(srgbRed: 0.18, green: 0.83, blue: 0.75, alpha: 1) : NSColor(srgbRed: 0.05, green: 0.58, blue: 0.53, alpha: 1)
         bg.setFill(); bounds.fill()
         let total = max(doc.total, 1)

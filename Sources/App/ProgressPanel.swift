@@ -20,8 +20,9 @@ enum Theme {
     static let ctl = dyn(0x2C2C31, 0xE1D6BD)
     static let text = dyn(0xF5F5F7, 0x2B2619)
     static let text2 = dyn(0x98989F, 0x5C533D)
-    static let accent = dyn(0xF08A52, 0xD9622B)      // orange mSLICE
-    static let onAccent = dyn(0x2B1608, 0xFFFFFF)
+    // Accent commun à mTRIM, mSOUND, mSLICE et mSNAP : l'ambre du fond des icônes. Sombre : #E8A257 (8,6:1 sur le fond, libellé encre 8,4:1). Clair : #8A5316 (5,6:1 sur la carte, libellé blanc 6,3:1).
+    static let accent = dyn(0xE8A257, 0x8A5316)
+    static let onAccent = dyn(0x1C1408, 0xFFFFFF)
     static let ok = dyn(0x30D158, 0x276038)
     static let warn = dyn(0xFF9F0A, 0x764B06)
     static let danger = dyn(0xFF453A, 0x9E2C1B)
