@@ -12,6 +12,35 @@ struct EffectsPanel: View {
     @State private var eq: EQPreset = .voice
     @State private var comp: CompPreset = .studio
     @State private var target: Double = -16
+    @State private var modelReady = MelBand.isInstalled
+    @State private var modelProgress: Double?
+    @State private var modelError: String?
+
+    private func downloadModel() {
+        modelProgress = 0; modelError = nil
+        Task {
+            do {
+                try await MelBand.download { p in Task { @MainActor in modelProgress = p } }
+                modelReady = true
+            } catch { modelError = error.localizedDescription }
+            modelProgress = nil
+        }
+    }
+
+    /// Ligne d'état du moteur haute qualité, sous la description de l'isolation.
+    @ViewBuilder private var modelRow: some View {
+        if !modelReady {
+            HStack(spacing: 8) {
+                if let p = modelProgress {
+                    ProgressView(value: p).frame(width: 120)
+                    Text(String(format: Loc.t("fModelLoading"), Int(p * 100))).font(.system(size: 11.5)).foregroundColor(Theme.text2)
+                } else {
+                    Button(Loc.t("fModelGet"), action: downloadModel).buttonStyle(FlatButton()).lineLimit(1).fixedSize()
+                    Text(modelError ?? String(format: Loc.t("fModelWhy"), MelBand.downloadMegabytes)).font(.system(size: 11.5)).foregroundColor(modelError == nil ? Theme.text2 : Theme.danger)
+                }
+            }
+        }
+    }
 
     private func run(_ steps: [FilterStep], _ title: String) {
         close()
@@ -73,6 +102,7 @@ struct EffectsPanel: View {
                 row(Loc.t("fIsolate"), Loc.t("fIsolateD"), apply: { run([.isolate(strength)], Loc.t("fIsolate")) }) {
                     chip(Loc.t("sLight"), Strength.light, $strength); chip(Loc.t("sMedium"), Strength.medium, $strength); chip(Loc.t("sStrong"), Strength.strong, $strength)
                 }
+                modelRow
                 rule
                 row(Loc.t("fDenoise"), Loc.t("fDenoiseD"), apply: { run([.denoise(strength)], Loc.t("fDenoise")) }) {
                     chip(Loc.t("sLight"), Strength.light, $strength); chip(Loc.t("sMedium"), Strength.medium, $strength); chip(Loc.t("sStrong"), Strength.strong, $strength)

@@ -353,7 +353,7 @@ struct ChipStyle: ButtonStyle {
         c.label.font(.system(size: 12, weight: on ? .semibold : .regular))
             .padding(.horizontal, 9).padding(.vertical, 5)
             .background(on ? Theme.accent : Theme.ctl)
-            .foregroundColor(on ? .white : Theme.text)
+            .foregroundColor(on ? Theme.onAccent : Theme.text)
             .clipShape(RoundedRectangle(cornerRadius: Theme.radius))
     }
 }

@@ -4,6 +4,18 @@ import MSoundEngine
 // Usage : msound-cli <format> <fichier>…   (mp3 m4a flac wav aiff alac)
 let args = Array(CommandLine.arguments.dropFirst())
 // msound-cli isolate <entrée> <sortie.wav> : isole la voix (moteur haute qualité s'il est installé).
+// msound-cli install-model : télécharge le modèle d'isolation (MSOUND_MODELS change le dossier).
+if args.first == "install-model" {
+    let sem = DispatchSemaphore(value: 0)
+    Task.detached {
+        do {
+            try await MelBand.download { p in FileHandle.standardError.write(Data(String(format: "\r%3d %%", Int(p * 100)).utf8)) }
+            print("\n✓ modèle installé dans \(MelBand.directory.path)")
+        } catch { print("\n✗ \(error.localizedDescription)"); exit(1) }
+        sem.signal()
+    }
+    sem.wait(); exit(0)
+}
 if args.first == "isolate", args.count == 3 {
     do {
         let url = URL(fileURLWithPath: args[1])

@@ -88,7 +88,7 @@ private struct TimelineTab: View {
                 .buttonStyle(.plain).help(Loc.t("close"))
         }
         .padding(.horizontal, 10).frame(height: 28)
-        .background(on ? Theme.accent : Theme.ctl).foregroundColor(on ? .white : Theme.text)
+        .background(on ? Theme.accent : Theme.ctl).foregroundColor(on ? Theme.onAccent : Theme.text)
         .clipShape(RoundedRectangle(cornerRadius: Theme.radius))
         .contentShape(Rectangle()).onTapGesture { session.select(doc) }
     }

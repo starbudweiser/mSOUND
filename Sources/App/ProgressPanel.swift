@@ -20,7 +20,8 @@ enum Theme {
     static let ctl = dyn(0x2C2C31, 0xE1D6BD)
     static let text = dyn(0xF5F5F7, 0x2B2619)
     static let text2 = dyn(0x98989F, 0x5C533D)
-    static let accent = dyn(0x0A84FF, 0x0369A1)
+    static let accent = dyn(0xF08A52, 0xD9622B)      // orange mSLICE
+    static let onAccent = dyn(0x2B1608, 0xFFFFFF)
     static let ok = dyn(0x30D158, 0x276038)
     static let warn = dyn(0xFF9F0A, 0x764B06)
     static let danger = dyn(0xFF453A, 0x9E2C1B)
@@ -34,7 +35,7 @@ struct FlatButton: ButtonStyle {
         c.label.font(.system(size: 12.5, weight: .medium))
             .padding(.horizontal, 12).padding(.vertical, 6)
             .background(primary ? Theme.accent : Theme.ctl)
-            .foregroundColor(primary ? .white : Theme.text)
+            .foregroundColor(primary ? Theme.onAccent : Theme.text)
             .clipShape(RoundedRectangle(cornerRadius: Theme.radius))
             .opacity(c.isPressed ? 0.75 : 1)
     }

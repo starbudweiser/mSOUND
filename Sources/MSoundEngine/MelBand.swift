@@ -1,6 +1,7 @@
 import Foundation
 import CoreML
 import Accelerate
+import CommonCrypto
 
 // MARK: - Mel-Band RoFormer (poids Kimberley Jensen, MIT) : séparation de la voix
 // Le réseau tourne en Core ML ; la STFT, le regroupement par bandes et la iSTFT sont faits ici.
@@ -22,6 +23,67 @@ public enum MelBand {
         let fm = FileManager.default, d = directory
         return fm.fileExists(atPath: d.appendingPathComponent("bands.json").path)
             && ["MelBandRoformer.mlmodelc", "MelBandRoformer.mlpackage"].contains { fm.fileExists(atPath: d.appendingPathComponent($0).path) }
+    }
+
+    // MARK: Téléchargement du modèle (publié en pièce jointe d'une release GitHub)
+
+    static let modelURL = URL(string: "https://github.com/starbudweiser/mSOUND/releases/download/modele-melband-3/MelBandRoformer-3.zip")!
+    static let modelSHA256 = "95150f137af72cec7077f201e074c286a1f17d423683e0ef5dd481aaa0d9a0b5"
+    public static let downloadMegabytes = 420
+
+    /// Télécharge, vérifie l'empreinte, puis décompresse dans le dossier du modèle. `progress` : 0…1.
+    public static func download(progress: @escaping @Sendable (Double) -> Void) async throws {
+        let fetcher = Fetcher(progress: progress)
+        let zip = try await fetcher.fetch(modelURL)
+        defer { try? FileManager.default.removeItem(at: zip) }
+        guard try sha256(of: zip) == modelSHA256 else { throw ConvertError.encoderFailed("Le modèle téléchargé est incomplet ou altéré.") }
+        let fm = FileManager.default
+        let target = directory, staging = target.deletingLastPathComponent().appendingPathComponent(".install-\(UUID().uuidString)")
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: staging) }
+        let unzip = Process()
+        unzip.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        unzip.arguments = ["-x", "-k", zip.path, staging.path]
+        try unzip.run(); unzip.waitUntilExit()
+        guard unzip.terminationStatus == 0, fm.fileExists(atPath: staging.appendingPathComponent("bands.json").path) else {
+            throw ConvertError.encoderFailed("Le modèle n'a pas pu être décompressé.")
+        }
+        if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
+        try fm.moveItem(at: staging, to: target)
+    }
+
+    private static func sha256(of url: URL) throws -> String {
+        let h = FileHandle(forReadingAtPath: url.path) ?? { fatalError() }()
+        defer { try? h.close() }
+        var ctx = CC_SHA256_CTX(); CC_SHA256_Init(&ctx)
+        while let d = try h.read(upToCount: 4 << 20), !d.isEmpty { _ = d.withUnsafeBytes { CC_SHA256_Update(&ctx, $0.baseAddress, CC_LONG(d.count)) } }
+        var out = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH)); CC_SHA256_Final(&out, &ctx)
+        return out.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private final class Fetcher: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+        let progress: @Sendable (Double) -> Void
+        var cont: CheckedContinuation<URL, Error>?
+        init(progress: @escaping @Sendable (Double) -> Void) { self.progress = progress }
+        func fetch(_ url: URL) async throws -> URL {
+            let session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
+            defer { session.finishTasksAndInvalidate() }
+            return try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { c in cont = c; session.downloadTask(with: url).resume() }
+            } onCancel: { session.invalidateAndCancel() }
+        }
+        func urlSession(_ s: URLSession, downloadTask t: URLSessionDownloadTask, didWriteData _: Int64, totalBytesWritten w: Int64, totalBytesExpectedToWrite e: Int64) {
+            progress(e > 0 ? Double(w) / Double(e) : 0)
+        }
+        func urlSession(_ s: URLSession, downloadTask t: URLSessionDownloadTask, didFinishDownloadingTo loc: URL) {
+            if let r = t.response as? HTTPURLResponse, r.statusCode != 200 { cont?.resume(throwing: URLError(.badServerResponse)); cont = nil; return }
+            let keep = FileManager.default.temporaryDirectory.appendingPathComponent("msound-model-\(UUID().uuidString).zip")
+            do { try FileManager.default.moveItem(at: loc, to: keep); cont?.resume(returning: keep) } catch { cont?.resume(throwing: error) }
+            cont = nil
+        }
+        func urlSession(_ s: URLSession, task: URLSessionTask, didCompleteWithError e: Error?) {
+            if let e { cont?.resume(throwing: e); cont = nil }
+        }
     }
 
     private struct Bands: Decodable { let freqIndices: [Int]; let bandsPerFreq: [Float] }
