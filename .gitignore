@@ -4,3 +4,5 @@
 build/
 *.app/
 Icon?
+dev/work/
+__pycache__/

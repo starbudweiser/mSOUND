@@ -3,6 +3,19 @@ import MSoundEngine
 
 // Usage : msound-cli <format> <fichier>…   (mp3 m4a flac wav aiff alac)
 let args = Array(CommandLine.arguments.dropFirst())
+// msound-cli isolate <entrée> <sortie.wav> : isole la voix (moteur haute qualité s'il est installé).
+if args.first == "isolate", args.count == 3 {
+    do {
+        let url = URL(fileURLWithPath: args[1])
+        let info = try Converter.info(of: url)
+        let r = try Filters.apply([.isolate(.strong)], to: [Clip(source: url, start: 0, length: info.frames)])
+        let out = URL(fileURLWithPath: args[2])
+        guard !FileManager.default.fileExists(atPath: out.path) else { print("✗ \(out.lastPathComponent) existe déjà"); exit(1) }
+        try FileManager.default.moveItem(at: r.url, to: out)
+        print("✓ \(out.lastPathComponent) (\(MelBand.isInstalled ? "Mel-Band RoFormer" : "Apple"))")
+        exit(0)
+    } catch { print("✗ \(error.localizedDescription)"); exit(1) }
+}
 guard args.count >= 2, let format = AudioFormat(rawValue: args[0].lowercased()) else {
     FileHandle.standardError.write(Data("Usage : msound-cli <mp3|m4a|flac|wav|aiff|alac> <fichier>…\n".utf8))
     exit(2)

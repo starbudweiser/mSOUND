@@ -206,6 +206,56 @@ public enum Filters {
 
         private func skip(_ units: Int) { doneUnits += Double(units); progress?(doneUnits / total) }
 
+        /// Mel-Band RoFormer travaille en stéréo à 44,1 kHz : on convertit, on sépare, puis on revient au format d'origine.
+        private func isolateMelBand(_ st: Strength) throws {
+            let base = doneUnits
+            let reader = ClipReader(clips: current, infos: infos, outRate: MelBand.rate, channels: 2)
+            var x: [[Float]] = [[], []]
+            let chunk: UInt32 = 32768
+            let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(chunk) * 8, alignment: 16)
+            defer { raw.deallocate() }
+            while true {
+                let n = Int(try reader.read(into: raw, maxFrames: chunk))
+                if n == 0 { break }
+                let p = raw.assumingMemoryBound(to: Float.self)
+                for i in 0..<n { x[0].append(p[i * 2]); x[1].append(p[i * 2 + 1]) }
+            }
+            guard x[0].count > MelBand.nfft else { return skip(1) }
+            let y = try MelBand.separate(x, wet: VoiceIsolation.wet(st) / 100, token: token) { progress?((base + $0 * 0.95) / total) }
+
+            let mid = try newTemp()
+            defer { try? FileManager.default.removeItem(at: mid) }
+            let w = try FloatWriter(url: mid, rate: MelBand.rate, channels: 2)
+            var i = 0
+            while i < y[0].count {
+                let n = min(32768, y[0].count - i)
+                try w.write((0..<n * 2).map { y[$0 % 2][i + $0 / 2] })
+                i += n
+            }
+            w.close()
+
+            let info = try Converter.info(of: mid)
+            let back = ClipReader(clips: [Clip(source: mid, start: 0, length: info.frames)], infos: [mid: info], outRate: rate, channels: UInt32(channels))
+            let out = try newTemp()
+            let writer = try FloatWriter(url: out, rate: rate, channels: channels)
+            let buf = UnsafeMutableRawPointer.allocate(byteCount: Int(chunk) * channels * 4, alignment: 16)
+            defer { buf.deallocate() }
+            var left = Int(frames)
+            while left > 0 {
+                let n = Int(try back.read(into: buf, maxFrames: chunk))
+                if n == 0 { break }
+                let k = min(n, left)
+                try writer.write(Array(UnsafeBufferPointer(start: buf.assumingMemoryBound(to: Float.self), count: k * channels)))
+                left -= k
+            }
+            // Le rééchantillonnage peut perdre quelques échantillons : la durée d'origine est conservée.
+            if left > 0 { try writer.write([Float](repeating: 0, count: left * channels)) }
+            writer.close()
+            try adopt(out)
+            doneUnits = base + 1
+            progress?(doneUnits / total)
+        }
+
         /// Remplace l'entrée courante par le fichier écrit (et supprime le rendu intermédiaire précédent).
         private func adopt(_ url: URL) throws {
             if let old = lastTemp { try? FileManager.default.removeItem(at: old) }
@@ -247,7 +297,8 @@ public enum Filters {
                 try render([SpectralDenoiser(channels: channels, profile: profile, alpha: alpha, floorDB: floorDB)])
 
             case .isolate(let st):
-                // L'unité d'Apple ne traite que le mono et la stéréo.
+                if MelBand.isInstalled && channels <= 2 { try isolateMelBand(st); return }
+                // Sans le modèle : unité d'Apple, qui ne traite que le mono et la stéréo.
                 guard channels <= 2 else { try run(.denoise(st)); doneUnits -= 2; return }
                 let out = try newTemp()
                 let base = doneUnits
