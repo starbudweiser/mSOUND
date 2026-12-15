@@ -26,7 +26,7 @@ enum ShortcutAction: String, CaseIterable {
     var steps: [FilterStep]? {
         switch self {
         case .normalize: return nil
-        case .isolate: return [.clean(highpassHz: 80), .denoise(.medium)]
+        case .isolate: return [.clean(highpassHz: 80), .isolate(.strong)]
         case .compress: return [.compress(.studio)]
         case .voicePro: return Recipe.voicePro.steps
         case .eqVoice: return [.eq(.voice)]

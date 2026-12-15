@@ -235,3 +235,21 @@ final class FilterTests: XCTestCase {
         XCTAssertEqual(Level.ballistic(previous: -10, new: -12, dt: 1), -12)                // ne tombe pas sous la mesure
     }
 }
+
+final class IsolationTests: XCTestCase {
+    /// L'isolation garde la durée, la fréquence et les canaux.
+    func testIsolationKeepsLengthAndChannels() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for channels in [1, 2] {
+            let url = dir.appendingPathComponent("\(channels).wav")
+            let w = try FloatWriter(url: url, rate: 44100, channels: channels)
+            try w.write((0..<44100 * channels).map { 0.1 * sin(Float($0 / channels) * 0.05) })
+            w.close()
+            let r = try Filters.apply([.isolate(.strong)], to: [Clip(source: url, start: 0, length: 44100)])
+            let info = try Converter.info(of: r.url)
+            XCTAssertEqual(info.frames, 44100)
+            XCTAssertEqual(Int(info.channels), channels)
+        }
+    }
+}

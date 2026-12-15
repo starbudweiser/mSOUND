@@ -10,6 +10,7 @@ public enum CompPreset: String, CaseIterable, Sendable { case soft, studio, radi
 public enum FilterStep: Sendable, Equatable {
     case clean(highpassHz: Double)        // coupe-bas + ronflement secteur détecté
     case denoise(Strength)                // débruiteur spectral
+    case isolate(Strength)                // isolation neuronale de la voix (Apple)
     case eq(EQPreset)                     // égalisation de voix
     case compress(CompPreset)             // compresseur, niveau perçu conservé
     case loudness(Double)                 // sonie cible (LUFS) + limiteur à −1 dB
@@ -19,6 +20,7 @@ public enum FilterStep: Sendable, Equatable {
         switch self {
         case .clean: return 2
         case .denoise: return 3
+        case .isolate: return 1
         case .eq: return 1
         case .compress: return 3
         case .loudness: return 2
@@ -35,9 +37,9 @@ public enum Recipe: String, CaseIterable, Sendable {
 
     public var steps: [FilterStep] {
         switch self {
-        case .voicePro: return [.clean(highpassHz: 80), .denoise(.light), .eq(.voice), .compress(.studio), .loudness(-16)]
-        case .noisyInterview: return [.clean(highpassHz: 90), .denoise(.strong), .eq(.voice), .compress(.radio), .loudness(-16)]
-        case .warmNarration: return [.clean(highpassHz: 70), .denoise(.light), .eq(.warm), .compress(.soft), .loudness(-18)]
+        case .voicePro: return [.clean(highpassHz: 80), .isolate(.medium), .eq(.voice), .compress(.studio), .loudness(-16)]
+        case .noisyInterview: return [.clean(highpassHz: 90), .isolate(.strong), .eq(.voice), .compress(.radio), .loudness(-16)]
+        case .warmNarration: return [.clean(highpassHz: 70), .isolate(.light), .eq(.warm), .compress(.soft), .loudness(-18)]
         case .instrument: return [.clean(highpassHz: 30), .denoise(.light), .compress(.soft), .loudness(-14)]
         }
     }
@@ -243,6 +245,19 @@ public enum Filters {
                 guard let profile = prof.profile else { skip(1); return }
                 let (alpha, floorDB): (Float, Float) = { switch st { case .light: return (1.2, -9); case .medium: return (1.8, -15); case .strong: return (2.5, -22) } }()
                 try render([SpectralDenoiser(channels: channels, profile: profile, alpha: alpha, floorDB: floorDB)])
+
+            case .isolate(let st):
+                // L'unité d'Apple ne traite que le mono et la stéréo.
+                guard channels <= 2 else { try run(.denoise(st)); doneUnits -= 2; return }
+                let out = try newTemp()
+                let base = doneUnits
+                do {
+                    try VoiceIsolation.render(current, infos: infos, rate: rate, channels: channels, frames: frames,
+                                              strength: st, output: out, token: token) { progress?((base + $0) / total) }
+                } catch { try? FileManager.default.removeItem(at: out); throw error }
+                try adopt(out)
+                doneUnits += 1
+                progress?(doneUnits / total)
 
             case .eq(let p):
                 var s: [BiquadCoef]

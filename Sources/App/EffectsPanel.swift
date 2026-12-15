@@ -70,6 +70,10 @@ struct EffectsPanel: View {
                 }
             }
             group(Loc.t("fxFilters")) {
+                row(Loc.t("fIsolate"), Loc.t("fIsolateD"), apply: { run([.isolate(strength)], Loc.t("fIsolate")) }) {
+                    chip(Loc.t("sLight"), Strength.light, $strength); chip(Loc.t("sMedium"), Strength.medium, $strength); chip(Loc.t("sStrong"), Strength.strong, $strength)
+                }
+                rule
                 row(Loc.t("fDenoise"), Loc.t("fDenoiseD"), apply: { run([.denoise(strength)], Loc.t("fDenoise")) }) {
                     chip(Loc.t("sLight"), Strength.light, $strength); chip(Loc.t("sMedium"), Strength.medium, $strength); chip(Loc.t("sStrong"), Strength.strong, $strength)
                 }
