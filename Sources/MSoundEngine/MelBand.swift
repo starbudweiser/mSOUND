@@ -1,7 +1,6 @@
 import Foundation
 import CoreML
 import Accelerate
-import CommonCrypto
 
 // MARK: - Mel-Band RoFormer (poids Kimberley Jensen, MIT) : séparation de la voix
 // Le réseau tourne en Core ML ; la STFT, le regroupement par bandes et la iSTFT sont faits ici.
@@ -13,17 +12,45 @@ public enum MelBand {
     static var bins: Int { nfft / 2 + 1 }
     static var frames: Int { chunk / hop + 1 }
 
-    public static var directory: URL {
-        if let p = ProcessInfo.processInfo.environment["MSOUND_MODELS"] { return URL(fileURLWithPath: p) }
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("mSOUND/Models/MelBandRoformer-3", isDirectory: true)
-    }
+    // MARK: Emplacement du modèle
 
-    public static var isInstalled: Bool {
-        let fm = FileManager.default, d = directory
-        return fm.fileExists(atPath: d.appendingPathComponent("bands.json").path)
-            && ["MelBandRoformer.mlmodelc", "MelBandRoformer.mlpackage"].contains { fm.fileExists(atPath: d.appendingPathComponent($0).path) }
-    }
+    static let signature = ModelSignature(
+        weights: Expected(size: 456_675_616, sha256: "218f95303e75d6ae3f69e83670f561acb70e2ca22dd57c9d11cbaa91149790ab"),
+        bands: Expected(size: 24_662, sha256: "6f70eaeaf6813348c44232cd132c9012bcacf1d4d5a79038105058ce15b38f1c"),
+        spec: Expected(size: 659_859, sha256: "8f87e12699e61662edb6ec5fa155548f028cf7d708be41f213f9d95a43ff2a46"),
+        manifest: Expected(size: 617, sha256: "02839277ab5bb2f853787debed0360829f7be5ce744863be6a195cb0b518489c"))
+
+    /// `MSOUND_MODELS` (essais) : ce dossier seul, sans recherche ailleurs.
+    static let locator: ModelLocator = {
+        let fm = FileManager.default
+        if let p = ProcessInfo.processInfo.environment["MSOUND_MODELS"] {
+            let dir = URL(fileURLWithPath: p, isDirectory: true)
+            return ModelLocator(signature: signature, ownDirectory: dir, stateURL: dir.appendingPathExtension("json"), central: [], others: [])
+        }
+        let home = fm.homeDirectoryForCurrentUser
+        let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let env = ProcessInfo.processInfo.environment
+        let hub = env["HF_HUB_CACHE"].map { URL(fileURLWithPath: $0) }
+            ?? env["HF_HOME"].map { URL(fileURLWithPath: $0).appendingPathComponent("hub") }
+            ?? home.appendingPathComponent(".cache/huggingface/hub")
+        return ModelLocator(
+            signature: signature,
+            ownDirectory: support.appendingPathComponent("mSOUND/Models/MelBandRoformer-3", isDirectory: true),
+            stateURL: support.appendingPathComponent("mSOUND/models.json"),
+            central: ModelLocator.centralNames.map { home.appendingPathComponent($0, isDirectory: true) },
+            others: [support.appendingPathComponent("mSLICE/models"), support.appendingPathComponent("mSLICE DEV/models"),
+                     hub, home.appendingPathComponent("ComfyUI/models")])
+    }()
+
+    /// La première recherche calcule une empreinte de 450 Mo : à ne pas appeler sur le fil principal.
+    public static var isInstalled: Bool { locator.locate() != nil }
+    /// Dossier du modèle réutilisé, ou nil.
+    public static var installedFolder: URL? { locator.locate()?.folder }
+    public static var sharedFolder: URL? { locator.sharedDirectory }
+    public static var hasCustomFolder: Bool { locator.customDirectory != nil }
+    public static var downloadFolder: URL { locator.downloadDirectory }
+    /// Dossier de modèles choisi par l'utilisateur (nil : dossier central détecté).
+    public static func setModelsFolder(_ url: URL?) { locator.setCustomDirectory(url) }
 
     // MARK: Téléchargement du modèle (publié en pièce jointe d'une release GitHub)
 
@@ -31,34 +58,45 @@ public enum MelBand {
     static let modelSHA256 = "95150f137af72cec7077f201e074c286a1f17d423683e0ef5dd481aaa0d9a0b5"
     public static let downloadMegabytes = 420
 
-    /// Télécharge, vérifie l'empreinte, puis décompresse dans le dossier du modèle. `progress` : 0…1.
-    public static func download(progress: @escaping @Sendable (Double) -> Void) async throws {
+    public enum ModelError: Error, LocalizedError {
+        case corrupted, unzipFailed
+        public var errorDescription: String? {
+            self == .corrupted ? "Le modèle téléchargé est incomplet ou altéré." : "Le modèle n'a pas pu être décompressé."
+        }
+    }
+
+    /// Réutilise le modèle s'il est déjà là ; sinon télécharge, vérifie l'empreinte et décompresse dans le dossier
+    /// partagé (à défaut, celui de l'appli). Rend le dossier du modèle. `progress` : 0…1.
+    @discardableResult
+    public static func download(progress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+        if let f = installedFolder { progress(1); return f }
         let fetcher = Fetcher(progress: progress)
         let zip = try await fetcher.fetch(modelURL)
         defer { try? FileManager.default.removeItem(at: zip) }
-        guard try sha256(of: zip) == modelSHA256 else { throw ConvertError.encoderFailed("Le modèle téléchargé est incomplet ou altéré.") }
+        guard try ModelLocator.sha256(of: zip) == modelSHA256 else { throw ModelError.corrupted }
+        // Une autre appli a pu l'installer pendant le téléchargement.
+        if let f = installedFolder { return f }
         let fm = FileManager.default
-        let target = directory, staging = target.deletingLastPathComponent().appendingPathComponent(".install-\(UUID().uuidString)")
-        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        var target = downloadFolder
+        func makeStaging() throws -> URL {
+            let s = target.deletingLastPathComponent().appendingPathComponent(".install-\(UUID().uuidString)")
+            try fm.createDirectory(at: s, withIntermediateDirectories: true)
+            return s
+        }
+        let staging: URL
+        do { staging = try makeStaging() } catch {          // dossier partagé non inscriptible
+            target = locator.ownDirectory
+            staging = try makeStaging()
+        }
         defer { try? fm.removeItem(at: staging) }
         let unzip = Process()
         unzip.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
         unzip.arguments = ["-x", "-k", zip.path, staging.path]
         try unzip.run(); unzip.waitUntilExit()
         guard unzip.terminationStatus == 0, fm.fileExists(atPath: staging.appendingPathComponent("bands.json").path) else {
-            throw ConvertError.encoderFailed("Le modèle n'a pas pu être décompressé.")
+            throw ModelError.unzipFailed
         }
-        if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
-        try fm.moveItem(at: staging, to: target)
-    }
-
-    private static func sha256(of url: URL) throws -> String {
-        let h = FileHandle(forReadingAtPath: url.path) ?? { fatalError() }()
-        defer { try? h.close() }
-        var ctx = CC_SHA256_CTX(); CC_SHA256_Init(&ctx)
-        while let d = try h.read(upToCount: 4 << 20), !d.isEmpty { _ = d.withUnsafeBytes { CC_SHA256_Update(&ctx, $0.baseAddress, CC_LONG(d.count)) } }
-        var out = [UInt8](repeating: 0, count: Int(CC_SHA256_DIGEST_LENGTH)); CC_SHA256_Final(&out, &ctx)
-        return out.map { String(format: "%02x", $0) }.joined()
+        return try locator.place(staging, at: target)
     }
 
     private final class Fetcher: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
@@ -88,18 +126,27 @@ public enum MelBand {
 
     private struct Bands: Decodable { let freqIndices: [Int]; let bandsPerFreq: [Float] }
 
-    /// Charge le modèle ; le paquet est compilé une seule fois, à côté.
+    /// Charge le modèle. Un modèle compilé trouvé sur place sert tel quel ; sinon le paquet est compilé
+    /// une seule fois, dans le dossier de l'appli (jamais à côté d'un modèle partagé).
     private static func load() throws -> (MLModel, Bands) {
-        let d = directory
-        let compiled = d.appendingPathComponent("MelBandRoformer.mlmodelc")
-        if !FileManager.default.fileExists(atPath: compiled.path) {
-            let tmp = try MLModel.compileModel(at: d.appendingPathComponent("MelBandRoformer.mlpackage"))
-            try FileManager.default.moveItem(at: tmp, to: compiled)
-        }
+        guard let found = locator.locate() else { throw ConvertError.encoderFailed("isolation") }
         let config = MLModelConfiguration()
         config.computeUnits = .cpuAndGPU
-        let bands = try JSONDecoder().decode(Bands.self, from: Data(contentsOf: d.appendingPathComponent("bands.json")))
-        return (try MLModel(contentsOf: compiled, configuration: config), bands)
+        let bands = try JSONDecoder().decode(Bands.self, from: Data(contentsOf: found.bands))
+        if let c = found.compiled {
+            do { return (try MLModel(contentsOf: c, configuration: config), bands) }
+            catch { if found.package == nil { throw error } }
+        }
+        guard let package = found.package else { throw ConvertError.encoderFailed("isolation") }
+        let cache = locator.ownDirectory.deletingLastPathComponent()
+            .appendingPathComponent("Compiled-\(signature.weights.sha256.prefix(16)).mlmodelc", isDirectory: true)
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: cache.path) {
+            let tmp = try MLModel.compileModel(at: package)
+            try fm.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.moveItem(at: tmp, to: cache)
+        }
+        return (try MLModel(contentsOf: cache, configuration: config), bands)
     }
 
     /// Voix isolée d'un signal stéréo à 44,1 kHz. `wet` (0…1) : part de voix isolée, le reste vient de l'original.

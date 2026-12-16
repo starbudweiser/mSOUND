@@ -135,6 +135,7 @@ struct SettingsView: View {
                 VStack(spacing: 16) {
                     Card(title: Loc.t("setShortcuts")) { ShortcutSettings() }
                     Card(title: Loc.t("recFolder")) { RecordFolderSetting() }
+                    Card(title: Loc.t("modelsTitle")) { ModelFolderSetting() }
                     updates
                 }.frame(width: 460)
             }
@@ -204,5 +205,52 @@ struct RecordFolderSetting: View {
                 if p.runModal() == .OK, let u = p.url { folder = u.path }
             }.buttonStyle(FlatButton())
         }
+    }
+}
+
+/// Dossier partagé des modèles IA et emplacement du moteur d'isolation réutilisé.
+struct ModelFolderSetting: View {
+    @State private var shared: URL?
+    @State private var custom = false
+    @State private var model: URL?
+    @State private var searching = true
+
+    private func short(_ u: URL) -> String { u.path.replacingOccurrences(of: NSHomeDirectory(), with: "~") }
+
+    private func refresh() async {
+        searching = true
+        let r = await Task.detached { (MelBand.sharedFolder, MelBand.hasCustomFolder, MelBand.installedFolder) }.value
+        (shared, custom, model) = r
+        searching = false
+    }
+
+    private func set(_ url: URL?) {
+        MelBand.setModelsFolder(url)
+        Task { await refresh() }
+    }
+
+    private func line(_ s: String, secondary: Bool = true) -> some View {
+        Text(s).font(.system(size: 11.5)).foregroundColor(secondary ? Theme.text2 : Theme.text)
+            .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            line(Loc.t("modelsShared"))
+            HStack(spacing: 8) {
+                Text(shared.map(short) ?? Loc.t("modelsNone")).font(.system(size: 12)).foregroundColor(Theme.text).lineLimit(1).truncationMode(.middle)
+                    .help(shared?.path ?? "")
+                Spacer(minLength: 0)
+                if custom { Button(Loc.t("modelsDefault")) { set(nil) }.buttonStyle(FlatButton()).lineLimit(1).fixedSize() }
+                Button(Loc.t("recChoose")) {
+                    let p = NSOpenPanel(); p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
+                    p.directoryURL = shared
+                    if p.runModal() == .OK, let u = p.url { set(u) }
+                }.buttonStyle(FlatButton()).lineLimit(1).fixedSize()
+            }
+            line(searching ? Loc.t("modelsSearching") : model.map { Loc.t("modelsFound", short($0)) } ?? Loc.t("modelsMissing"), secondary: false)
+            line(Loc.t("modelsHint"))
+        }
+        .task { await refresh() }
     }
 }

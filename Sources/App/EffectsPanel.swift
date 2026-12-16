@@ -12,7 +12,7 @@ struct EffectsPanel: View {
     @State private var eq: EQPreset = .voice
     @State private var comp: CompPreset = .studio
     @State private var target: Double = -16
-    @State private var modelReady = MelBand.isInstalled
+    @State private var modelReady: Bool?          // nil : recherche en cours
     @State private var modelProgress: Double?
     @State private var modelError: String?
 
@@ -22,14 +22,16 @@ struct EffectsPanel: View {
             do {
                 try await MelBand.download { p in Task { @MainActor in modelProgress = p } }
                 modelReady = true
-            } catch { modelError = error.localizedDescription }
+            } catch MelBand.ModelError.corrupted { modelError = Loc.t("fModelBad") }
+              catch MelBand.ModelError.unzipFailed { modelError = Loc.t("fModelUnzip") }
+              catch { modelError = error.localizedDescription }
             modelProgress = nil
         }
     }
 
     /// Ligne d'état du moteur haute qualité, sous la description de l'isolation.
     @ViewBuilder private var modelRow: some View {
-        if !modelReady {
+        if modelReady == false {
             HStack(spacing: 8) {
                 if let p = modelProgress {
                     ProgressView(value: p).frame(width: 120)
@@ -136,6 +138,7 @@ struct EffectsPanel: View {
             }
         }
         .padding(28).frame(width: 600).background(Theme.bg)
+        .task { modelReady = await Task.detached { MelBand.isInstalled }.value }
     }
 
     private func recipeText(_ r: Recipe) -> (String, String) {
