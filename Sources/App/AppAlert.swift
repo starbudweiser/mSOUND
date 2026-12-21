@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import MSoundEngine
 import MSoundShared
 
 // Alertes de l'appli : centrées sur la fenêtre de l'appli, icône et textes centrés (règles Socle « Fenêtres secondaires centrées » et
@@ -74,3 +75,21 @@ struct AppAlertModifier: ViewModifier {
     }
 }
 extension View { func appAlert(_ message: Binding<String?>) -> some View { modifier(AppAlertModifier(message: message)) } }
+
+/// Confirmation avant tout traitement qui contient l'isolation de la voix (long, à plein processeur) : l'action et la portée (sélection ou fichier entier, timelines
+/// comprises) sont indiquées ; Annuler ne lance rien et ne change rien. Les autres traitements (normaliser, compresser, égaliser…) sont rapides et annulables par ⌘Z : sans confirmation.
+@MainActor enum IsolationConfirm {
+    static func contains(_ steps: [FilterStep]) -> Bool { steps.contains { if case .isolate = $0 { return true }; return false } }
+
+    /// Vrai si le traitement peut partir (pas d'isolation dedans, ou l'utilisateur confirme).
+    static func ask(_ steps: [FilterStep], title: String, doc: EditorDocument, session: EditorSession, all: Bool) -> Bool {
+        guard contains(steps) else { return true }
+        let scope = all ? Loc.t("fxScopeAll") + " (" + String(format: Loc.t("scopeAll"), session.docs.count) + ")." : (doc.selection != nil ? Loc.t("fxScopeSel") : Loc.t("fxScopeAll")) + "."
+        let a = NSAlert()
+        a.messageText = Loc.t("isoConfirm")
+        a.informativeText = String(format: Loc.t("isoConfirmInfo"), String(format: Loc.t("isoAction"), title) + " " + scope)
+        a.addButton(withTitle: Loc.t("fxApply"))
+        a.addButton(withTitle: Loc.t("cancel"))
+        return a.runCenteredOnAppWindow() == .alertFirstButtonReturn
+    }
+}

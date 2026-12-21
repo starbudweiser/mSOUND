@@ -100,6 +100,7 @@ public enum Loc {
         "rNarrationD": ["fr": "Narration, livre audio : voix ronde et régulière, −18 LUFS.", "en": "Narration, audiobook: round, even voice, −18 LUFS.", "es": "Narración, audiolibro: voz redonda y regular, −18 LUFS.", "it": "Narrazione, audiolibro: voce piena e regolare, −18 LUFS."],
         "rInstrument": ["fr": "Instrument / échantillon", "en": "Instrument / sample", "es": "Instrumento / muestra", "it": "Strumento / campione"],
         "rInstrumentD": ["fr": "Nettoyage doux, graves conservés, compression légère, −14 LUFS.", "en": "Gentle cleanup, bass kept, light compression, −14 LUFS.", "es": "Limpieza suave, graves conservados, compresión ligera, −14 LUFS.", "it": "Pulizia leggera, bassi conservati, compressione lieve, −14 LUFS."],
+        "isoAction": ["fr": "Action : %@.", "en": "Action: %@.", "es": "Acción: %@.", "it": "Azione: %@."],
         "isoConfirm": ["fr": "Isoler la voix ?", "en": "Isolate the voice?", "es": "¿Aislar la voz?", "it": "Isolare la voce?"],
         "isoConfirmInfo": ["fr": "%@ Le traitement peut être long ; Annuler ne modifie rien.", "en": "%@ Processing can take a while; Cancel changes nothing.", "es": "%@ El proceso puede tardar; Cancelar no cambia nada.", "it": "%@ L'elaborazione può richiedere tempo; Annulla non cambia nulla."],
         "fIsolate": ["fr": "Isoler la voix", "en": "Isolate the voice", "es": "Aislar la voz", "it": "Isola la voce"],

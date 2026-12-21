@@ -44,21 +44,11 @@ struct EffectsPanel: View {
         }
     }
 
-    /// Confirmation avant l'isolation de la voix (traitement long) : indique la portée ; Annuler ne lance rien.
-    private func confirmIsolate() -> Bool {
-        let all = allTimelines && session.docs.count > 1
-        let scope = all ? Loc.t("fxScopeAll") : (doc.selection != nil ? Loc.t("fxScopeSel") : Loc.t("fxScopeAll"))
-        let a = NSAlert()
-        a.messageText = Loc.t("isoConfirm")
-        a.informativeText = String(format: Loc.t("isoConfirmInfo"), scope + (all ? " (" + String(format: Loc.t("scopeAll"), session.docs.count) + ")." : "."))
-        a.addButton(withTitle: Loc.t("fIsolate"))
-        a.addButton(withTitle: Loc.t("cancel"))
-        return a.runCenteredOnAppWindow() == .alertFirstButtonReturn
-    }
-
     private func run(_ steps: [FilterStep], _ title: String) {
+        let all = allTimelines && session.docs.count > 1
+        guard IsolationConfirm.ask(steps, title: title, doc: doc, session: session, all: all) else { return }      // Annuler : rien ne part, le panneau reste ouvert
         close()
-        if allTimelines && session.docs.count > 1 { session.processAll(steps, title: title) } else { doc.process(steps, title: title) }
+        if all { session.processAll(steps, title: title) } else { doc.process(steps, title: title) }
     }
 
     private func row<Chips: View>(_ title: String, _ desc: String, apply: @escaping () -> Void, @ViewBuilder chips: () -> Chips) -> some View {
@@ -113,7 +103,7 @@ struct EffectsPanel: View {
                 }
             }
             group(Loc.t("fxFilters")) {
-                row(Loc.t("fIsolate"), Loc.t("fIsolateD"), apply: { if confirmIsolate() { run([.isolate(strength)], Loc.t("fIsolate")) } }) {
+                row(Loc.t("fIsolate"), Loc.t("fIsolateD"), apply: { run([.isolate(strength)], Loc.t("fIsolate")) }) {
                     chip(Loc.t("sLight"), Strength.light, $strength); chip(Loc.t("sMedium"), Strength.medium, $strength); chip(Loc.t("sStrong"), Strength.strong, $strength)
                 }
                 modelRow

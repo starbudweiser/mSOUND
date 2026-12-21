@@ -38,6 +38,7 @@ enum ShortcutAction: String, CaseIterable {
     @MainActor func run(doc: EditorDocument, session: EditorSession) {
         let all = NSEvent.modifierFlags.contains(.option) && session.docs.count > 1
         if let steps {
+            guard IsolationConfirm.ask(steps, title: title, doc: doc, session: session, all: all) else { return }
             if all { session.processAll(steps, title: title) } else { doc.process(steps, title: title) }
         } else if all { session.docs.forEach { $0.normalize() } } else { doc.normalize() }
     }
