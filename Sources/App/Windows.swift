@@ -219,13 +219,13 @@ struct ModelFolderSetting: View {
 
     private func refresh() async {
         searching = true
-        let r = await Task.detached { (MelBand.sharedFolder, MelBand.hasCustomFolder, MelBand.installedFolder) }.value
+        let r = await Task.detached { (RoFormer.voice.sharedFolder, RoFormer.voice.hasCustomFolder, RoFormer.voice.installedFolder) }.value
         (shared, custom, model) = r
         searching = false
     }
 
     private func set(_ url: URL?) {
-        MelBand.setModelsFolder(url)
+        RoFormer.setModelsFolder(url)
         Task { await refresh() }
     }
 

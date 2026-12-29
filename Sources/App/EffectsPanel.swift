@@ -12,33 +12,36 @@ struct EffectsPanel: View {
     @State private var eq: EQPreset = .voice
     @State private var comp: CompPreset = .studio
     @State private var target: Double = -16
-    @State private var modelReady: Bool?          // nil : recherche en cours
-    @State private var modelProgress: Double?
-    @State private var modelError: String?
+    @State private var voiceReady: Bool?          // nil : recherche en cours
+    @State private var dereverbReady: Bool?
+    @State private var progress: [Bool: Double] = [:]     // clé : true pour la dé-réverbération
+    @State private var errors: [Bool: String] = [:]
 
-    private func downloadModel() {
-        modelProgress = 0; modelError = nil
+    private func downloadModel(dereverb: Bool) {
+        progress[dereverb] = 0; errors[dereverb] = nil
+        let model = dereverb ? RoFormer.dereverb : RoFormer.voice
         Task {
             do {
-                try await MelBand.download { p in Task { @MainActor in modelProgress = p } }
-                modelReady = true
-            } catch MelBand.ModelError.corrupted { modelError = Loc.t("fModelBad") }
-              catch MelBand.ModelError.unzipFailed { modelError = Loc.t("fModelUnzip") }
-              catch { modelError = error.localizedDescription }
-            modelProgress = nil
+                try await model.download { p in Task { @MainActor in if progress[dereverb] != nil { progress[dereverb] = p } } }
+                if dereverb { dereverbReady = true } else { voiceReady = true }
+            } catch RoFormer.ModelError.corrupted { errors[dereverb] = Loc.t("fModelBad") }
+              catch RoFormer.ModelError.unzipFailed { errors[dereverb] = Loc.t("fModelUnzip") }
+              catch { errors[dereverb] = error.localizedDescription }
+            progress[dereverb] = nil
         }
     }
 
-    /// Ligne d'état du moteur haute qualité, sous la description de l'isolation.
-    @ViewBuilder private var modelRow: some View {
-        if modelReady == false {
+    /// Ligne d'état du modèle, sous la description du filtre qui s'en sert.
+    @ViewBuilder private func modelRow(dereverb: Bool) -> some View {
+        if (dereverb ? dereverbReady : voiceReady) == false {
             HStack(spacing: 8) {
-                if let p = modelProgress {
+                if let p = progress[dereverb] {
                     ProgressView(value: p).frame(width: 120)
                     Text(String(format: Loc.t("fModelLoading"), Int(p * 100))).font(.system(size: 11.5)).foregroundColor(Theme.text2)
                 } else {
-                    Button(Loc.t("fModelGet"), action: downloadModel).buttonStyle(FlatButton()).lineLimit(1).fixedSize()
-                    Text(modelError ?? String(format: Loc.t("fModelWhy"), MelBand.downloadMegabytes)).font(.system(size: 11.5)).foregroundColor(modelError == nil ? Theme.text2 : Theme.danger)
+                    Button(Loc.t(dereverb ? "fDereverbGet" : "fModelGet")) { downloadModel(dereverb: dereverb) }.buttonStyle(FlatButton()).lineLimit(1).fixedSize()
+                    Text(errors[dereverb] ?? String(format: Loc.t(dereverb ? "fDereverbWhy" : "fModelWhy"), (dereverb ? RoFormer.dereverb : RoFormer.voice).downloadMegabytes))
+                        .font(.system(size: 11.5)).foregroundColor(errors[dereverb] == nil ? Theme.text2 : Theme.danger)
                 }
             }
         }
@@ -51,13 +54,13 @@ struct EffectsPanel: View {
         if all { session.processAll(steps, title: title) } else { doc.process(steps, title: title) }
     }
 
-    private func row<Chips: View>(_ title: String, _ desc: String, apply: @escaping () -> Void, @ViewBuilder chips: () -> Chips) -> some View {
+    private func row<Chips: View>(_ title: String, _ desc: String, ready: Bool = true, apply: @escaping () -> Void, @ViewBuilder chips: () -> Chips) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Text(title).font(.system(size: 13, weight: .semibold)).foregroundColor(Theme.text)
                 Spacer(minLength: 8)
                 chips()
-                Button(Loc.t("fxApply"), action: apply).buttonStyle(FlatButton(primary: true)).lineLimit(1).fixedSize().padding(.leading, 4)
+                Button(Loc.t("fxApply"), action: apply).buttonStyle(FlatButton(primary: true)).lineLimit(1).fixedSize().padding(.leading, 4).disabled(!ready).opacity(ready ? 1 : 0.4)
             }
             Text(desc).font(.system(size: 11.5)).foregroundColor(Theme.text2).fixedSize(horizontal: false, vertical: true)
         }.frame(maxWidth: .infinity, alignment: .leading)
@@ -106,7 +109,12 @@ struct EffectsPanel: View {
                 row(Loc.t("fIsolate"), Loc.t("fIsolateD"), apply: { run([.isolate(strength)], Loc.t("fIsolate")) }) {
                     chip(Loc.t("sLight"), Strength.light, $strength); chip(Loc.t("sMedium"), Strength.medium, $strength); chip(Loc.t("sStrong"), Strength.strong, $strength)
                 }
-                modelRow
+                modelRow(dereverb: false)
+                rule
+                row(Loc.t("fDereverb"), Loc.t("fDereverbD"), ready: dereverbReady == true, apply: { run([.dereverb(strength)], Loc.t("fDereverb")) }) {
+                    chip(Loc.t("sLight"), Strength.light, $strength); chip(Loc.t("sMedium"), Strength.medium, $strength); chip(Loc.t("sStrong"), Strength.strong, $strength)
+                }
+                modelRow(dereverb: true)
                 rule
                 row(Loc.t("fDenoise"), Loc.t("fDenoiseD"), apply: { run([.denoise(strength)], Loc.t("fDenoise")) }) {
                     chip(Loc.t("sLight"), Strength.light, $strength); chip(Loc.t("sMedium"), Strength.medium, $strength); chip(Loc.t("sStrong"), Strength.strong, $strength)
@@ -140,7 +148,10 @@ struct EffectsPanel: View {
             }
         }
         .padding(28).frame(width: 600).background(Theme.bg)
-        .task { modelReady = await Task.detached { MelBand.isInstalled }.value }
+        .task {
+            voiceReady = await Task.detached { RoFormer.voice.isInstalled }.value
+            dereverbReady = await Task.detached { RoFormer.dereverb.isInstalled }.value
+        }
     }
 
     private func recipeText(_ r: Recipe) -> (String, String) {

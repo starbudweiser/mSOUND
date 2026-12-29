@@ -104,7 +104,7 @@ final class ModelLocatorTests: XCTestCase {
     func testSignatureMatchesInstalledModel() throws {
         let installed = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("mSOUND/Models/MelBandRoformer-3")
         try XCTSkipUnless(fm.fileExists(atPath: installed.appendingPathComponent("MelBandRoformer.mlpackage").path))
-        let l = ModelLocator(signature: MelBand.signature, ownDirectory: installed, stateURL: url("state.json"), central: [], others: [])
+        let l = ModelLocator(signature: RoFormer.voice.locator.signature, ownDirectory: installed, stateURL: url("state.json"), central: [], others: [])
         let m = l.locate()
         XCTAssertNotNil(m?.package)
         XCTAssertEqual(m?.folder.lastPathComponent, "MelBandRoformer-3")

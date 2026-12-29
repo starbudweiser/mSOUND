@@ -1,0 +1,10 @@
+# Versions figées : une version plus récente de rotary-embedding-torch produit un modèle muet.
+torch==2.7.0
+rotary-embedding-torch==0.6.5
+coremltools
+einops
+librosa
+beartype
+pyyaml
+numpy<2.4
+BS-RoFormer==0.4.1   # seule version compatible avec les poids ; installer avec --no-deps

@@ -6,6 +6,7 @@ mSOUND is a macOS audio tool that merges the fast lossless cut/convert workflow 
 
 - Convert between MP3, AAC (M4A), FLAC, WAV, AIFF and ALAC; multi-selection of mixed formats to one target format; progress gauge right on the file icon in the Finder.
 - Non-destructive editor with unlimited undo, bar-style waveform, overview strip, silence detection.
+- Effects run on the Mac: voice isolation, and room echo removal (anvuew's model, GPL-3.0, a separate 95 MB download; see `dev/tools/dereverb/NOTICE.md`).
 - Automatic updates from GitHub releases (signature checked). Interface in French, English, Spanish and Italian.
 - Requires macOS 14 or later, Apple Silicon. Enable the Finder extension in System Settings › Extensions › Finder.
 

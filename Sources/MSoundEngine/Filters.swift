@@ -11,6 +11,7 @@ public enum FilterStep: Sendable, Equatable {
     case clean(highpassHz: Double)        // coupe-bas + ronflement secteur détecté
     case denoise(Strength)                // débruiteur spectral
     case isolate(Strength)                // isolation neuronale de la voix (Apple)
+    case dereverb(Strength)               // retire l'écho de la pièce (BS-RoFormer anvuew)
     case eq(EQPreset)                     // égalisation de voix
     case compress(CompPreset)             // compresseur, niveau perçu conservé
     case loudness(Double)                 // sonie cible (LUFS) + limiteur à −1 dB
@@ -20,7 +21,7 @@ public enum FilterStep: Sendable, Equatable {
         switch self {
         case .clean: return 2
         case .denoise: return 3
-        case .isolate: return 1
+        case .isolate, .dereverb: return 1
         case .eq: return 1
         case .compress: return 3
         case .loudness: return 2
@@ -206,10 +207,10 @@ public enum Filters {
 
         private func skip(_ units: Int) { doneUnits += Double(units); progress?(doneUnits / total) }
 
-        /// Mel-Band RoFormer travaille en stéréo à 44,1 kHz : on convertit, on sépare, puis on revient au format d'origine.
-        private func isolateMelBand(_ st: Strength) throws {
+        /// Les réseaux RoFormer travaillent en stéréo à 44,1 kHz : on convertit, on traite, puis on revient au format d'origine.
+        private func applyNetwork(_ net: RoFormer, wet: Float) throws {
             let base = doneUnits
-            let reader = ClipReader(clips: current, infos: infos, outRate: MelBand.rate, channels: 2)
+            let reader = ClipReader(clips: current, infos: infos, outRate: RoFormer.rate, channels: 2)
             var x: [[Float]] = [[], []]
             let chunk: UInt32 = 32768
             let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(chunk) * 8, alignment: 16)
@@ -220,12 +221,12 @@ public enum Filters {
                 let p = raw.assumingMemoryBound(to: Float.self)
                 for i in 0..<n { x[0].append(p[i * 2]); x[1].append(p[i * 2 + 1]) }
             }
-            guard x[0].count > MelBand.nfft else { return skip(1) }
-            let y = try MelBand.separate(x, wet: VoiceIsolation.wet(st) / 100, token: token) { progress?((base + $0 * 0.95) / total) }
+            guard x[0].count > RoFormer.nfft else { return skip(1) }
+            let y = try net.separate(x, wet: wet, token: token) { progress?((base + $0 * 0.95) / total) }
 
             let mid = try newTemp()
             defer { try? FileManager.default.removeItem(at: mid) }
-            let w = try FloatWriter(url: mid, rate: MelBand.rate, channels: 2)
+            let w = try FloatWriter(url: mid, rate: RoFormer.rate, channels: 2)
             var i = 0
             while i < y[0].count {
                 let n = min(32768, y[0].count - i)
@@ -297,7 +298,7 @@ public enum Filters {
                 try render([SpectralDenoiser(channels: channels, profile: profile, alpha: alpha, floorDB: floorDB)])
 
             case .isolate(let st):
-                if MelBand.isInstalled && channels <= 2 { try isolateMelBand(st); return }
+                if RoFormer.voice.isInstalled && channels <= 2 { try applyNetwork(.voice, wet: VoiceIsolation.wet(st) / 100); return }
                 // Sans le modèle : unité d'Apple, qui ne traite que le mono et la stéréo.
                 guard channels <= 2 else { try run(.denoise(st)); doneUnits -= 2; return }
                 let out = try newTemp()
@@ -309,6 +310,11 @@ public enum Filters {
                 try adopt(out)
                 doneUnits += 1
                 progress?(doneUnits / total)
+
+            case .dereverb(let st):
+                // Aucun équivalent d'Apple : le modèle est indispensable, en mono ou stéréo.
+                guard channels <= 2, RoFormer.dereverb.isInstalled else { throw ConvertError.encoderFailed("dereverb") }
+                try applyNetwork(.dereverb, wet: st == .light ? 0.6 : st == .medium ? 0.8 : 1)
 
             case .eq(let p):
                 var s: [BiquadCoef]

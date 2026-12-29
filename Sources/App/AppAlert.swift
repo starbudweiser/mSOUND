@@ -76,17 +76,18 @@ struct AppAlertModifier: ViewModifier {
 }
 extension View { func appAlert(_ message: Binding<String?>) -> some View { modifier(AppAlertModifier(message: message)) } }
 
-/// Confirmation avant tout traitement qui contient l'isolation de la voix (long, à plein processeur) : l'action et la portée (sélection ou fichier entier, timelines
+/// Confirmation avant tout traitement qui passe par un réseau (isolation de la voix, dé-réverbération) (long, à plein processeur) : l'action et la portée (sélection ou fichier entier, timelines
 /// comprises) sont indiquées ; Annuler ne lance rien et ne change rien. Les autres traitements (normaliser, compresser, égaliser…) sont rapides et annulables par ⌘Z : sans confirmation.
 @MainActor enum IsolationConfirm {
-    static func contains(_ steps: [FilterStep]) -> Bool { steps.contains { if case .isolate = $0 { return true }; return false } }
+    static func contains(_ steps: [FilterStep]) -> Bool { steps.contains { switch $0 { case .isolate, .dereverb: return true; default: return false } } }
 
     /// Vrai si le traitement peut partir (pas d'isolation dedans, ou l'utilisateur confirme).
     static func ask(_ steps: [FilterStep], title: String, doc: EditorDocument, session: EditorSession, all: Bool) -> Bool {
         guard contains(steps) else { return true }
         let scope = all ? Loc.t("fxScopeAll") + " (" + String(format: Loc.t("scopeAll"), session.docs.count) + ")." : (doc.selection != nil ? Loc.t("fxScopeSel") : Loc.t("fxScopeAll")) + "."
         let a = NSAlert()
-        a.messageText = Loc.t("isoConfirm")
+        let dereverb = steps.contains { if case .dereverb = $0 { return true }; return false }
+        a.messageText = Loc.t(dereverb ? "deConfirm" : "isoConfirm")
         a.informativeText = String(format: Loc.t("isoConfirmInfo"), String(format: Loc.t("isoAction"), title) + " " + scope)
         a.addButton(withTitle: Loc.t("fxApply"))
         a.addButton(withTitle: Loc.t("cancel"))
